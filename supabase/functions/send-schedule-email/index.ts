@@ -302,14 +302,14 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
     : ''
 
   const mainNoteText = isRecogidas
-    ? 'Las horas de recogida pueden variar. Para resolver sus dudas, pueden hacer seguimiento a través de la notificación de inicio de ruta.'
-    : 'Las horas de zarpe pueden variar según la operación del terminal. Ante cualquier modificación, coordine directamente con la central de Neira Transportes.'
+    ? 'Los horarios de recogida son referenciales y pueden presentar ajustes menores según el tránsito. Ante cualquier consulta, contacte a nuestra central de operaciones.'
+    : 'Los horarios de zarpe pueden ajustarse según la operación del terminal. Ante cualquier cambio, coordine directamente con nuestra central de operaciones.'
 
   const legendCell = isRecogidas && hasDifferentExit
     ? `<td valign="middle" width="34%" style="padding-left:10px;">
         <div style="background-color:#FFFFFF;border:1px solid #DCE3EE;border-radius:8px;padding:12px 14px;font-size:12px;color:#334155;">
           <span style="display:inline-block;width:14px;height:14px;background-color:#FEF3C7;border:1px solid #D97706;vertical-align:middle;margin-right:8px;border-radius:2px;"></span>
-          <span style="vertical-align:middle;">Hora de salida distinta a la mayoría del ingreso</span>
+          <span style="vertical-align:middle;">Salida en horario distinto al del bloque</span>
         </div>
       </td>`
     : ''
@@ -367,7 +367,7 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
             <tr>
               <td valign="middle" width="${legendCell ? '66%' : '100%'}">
                 <div style="background-color:#FEF9E7;border:1px solid #EAB308;border-left:4px solid #CA8A04;border-radius:8px;padding:12px 14px;font-size:12px;color:#713F12;line-height:1.45;">
-                  <div><strong>&#9888; NOTA IMPORTANTE</strong> ${escapeHtml(mainNoteText)}</div>
+                  <div><strong>&#9888; INFORMACIÓN DE SERVICIO ·</strong> ${escapeHtml(mainNoteText)}</div>
                   ${nextDayLine}
                   ${extraNoteLine}
                 </div>

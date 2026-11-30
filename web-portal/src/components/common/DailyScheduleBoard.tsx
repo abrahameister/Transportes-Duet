@@ -328,10 +328,10 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
               <AlertTriangle className="w-4 h-4 text-[#CA8A04] shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <p>
-                  <strong className="uppercase tracking-wide">NOTA IMPORTANTE </strong>
+                  <strong className="uppercase tracking-wide">Información de servicio · </strong>
                   {data.tipo === 'recogidas'
-                    ? 'Las horas de recogida pueden variar. Para resolver sus dudas, pueden hacer seguimiento a través de la notificación de inicio de ruta.'
-                    : 'Las horas de zarpe pueden variar según la operación del terminal. Ante cualquier modificación, coordine directamente con la central de Neira Transportes.'}
+                    ? 'Los horarios de recogida son referenciales y pueden presentar ajustes menores según el tránsito. Ante cualquier consulta, contacte a nuestra central de operaciones.'
+                    : 'Los horarios de zarpe pueden ajustarse según la operación del terminal. Ante cualquier cambio, coordine directamente con nuestra central de operaciones.'}
                 </p>
                 {computed.nota_dia_siguiente && (
                   <p className="text-[11px] font-semibold text-[#854D0E]">
@@ -345,7 +345,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
           {data.tipo === 'recogidas' && computed.tiene_salidas_distintas && (
             <div className="bg-white border border-[#DCE3EE] rounded-lg px-4 py-3 flex items-center gap-2.5 text-xs text-[#334155]">
               <span className="w-4 h-4 rounded-xs bg-[#FEF3C7] border border-[#D97706] shrink-0 inline-block" />
-              <span className="font-medium">Hora de salida distinta a la mayoría del ingreso</span>
+              <span className="font-medium">Salida en horario distinto al del bloque</span>
             </div>
           )}
         </div>
