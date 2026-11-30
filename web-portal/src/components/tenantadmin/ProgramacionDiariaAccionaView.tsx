@@ -16,7 +16,10 @@ import {
   Loader2,
   X,
   Search,
-  MapPin
+  MapPin,
+  Mail,
+  Truck,
+  AlertTriangle
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useApp } from '../../context/AppContext';
@@ -25,6 +28,7 @@ import {
   buildSuggestedDailyBlocks,
   suggestPickupTimesForMovil,
   formatTimeShort,
+  formatSpanishDateHeader,
   getSpanishMonthName,
   type BoardType,
   type BoardMovil,
@@ -86,20 +90,31 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
 
   const [loading, setLoading] = useState<boolean>(false);
   const [saving, setSaving] = useState<boolean>(false);
+  const [dispatching, setDispatching] = useState<boolean>(false);
   const [publicadoCliente, setPublicadoCliente] = useState<boolean>(false);
-  const [sedeNombre, setSedeNombre] = useState<string>('Aeropuerto');
+  const [sedeNombre, setSedeNombre] = useState<string>('Aeropuerto de Concepción');
   const [notaProgramacion, setNotaProgramacion] = useState<string>('');
   const [maxPaxMovil, setMaxPaxMovil] = useState<number>(7);
 
   const [blocks, setBlocks] = useState<EditableBlock[]>([]);
   const [turnosDia, setTurnosDia] = useState<DailyShiftInput[]>([]);
   const [fechasCargadas, setFechasCargadas] = useState<Array<{ fecha: string; total: number }>>([]);
+  const [enviosDia, setEnviosDia] = useState<any[]>([]);
   const [pasajerosCatalogo, setPasajerosCatalogo] = useState<PasajeroCatalogo[]>([]);
 
   const [showImporterModal, setShowImporterModal] = useState<boolean>(false);
   const [showNominaDrawer, setShowNominaDrawer] = useState<boolean>(false);
   const [nominaSearch, setNominaSearch] = useState<string>('');
   const [savingPaxId, setSavingPaxId] = useState<string | null>(null);
+
+  // Modal de envío de correo vía Resend
+  const [showEmailModal, setShowEmailModal] = useState<boolean>(false);
+  const [emailAsunto, setEmailAsunto] = useState<string>('');
+  const [emailDestinatarios, setEmailDestinatarios] = useState<string[]>([]);
+  const [emailNuevoDest, setEmailNuevoDest] = useState<string>('');
+  const [emailNotaExtra, setEmailNotaExtra] = useState<string>('');
+  const [emailAutoPublish, setEmailAutoPublish] = useState<boolean>(true);
+  const [sendingEmail, setSendingEmail] = useState<boolean>(false);
 
   // Mantener clienteId sincronizado cuando carguen clientes
   useEffect(() => {
@@ -120,7 +135,7 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
     if (!clienteId || !fecha) return;
     setLoading(true);
     try {
-      const [boardRes, turnosRes, paxRes, fechasRes] = await Promise.all([
+      const [boardRes, turnosRes, paxRes, fechasRes, enviosRes] = await Promise.all([
         supabase.rpc('get_daily_schedule_board', {
           p_cliente_id: clienteId,
           p_fecha: fecha,
@@ -146,8 +161,17 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
           .eq('cliente_corporativo_id', clienteId)
           .neq('estado', 'cancelado')
           .order('fecha', { ascending: true })
-          .limit(3000)
+          .limit(3000),
+        supabase
+          .from('envios_programacion')
+          .select('id, tipo, asunto, destinatarios, estado, error_detalle, created_at')
+          .eq('cliente_corporativo_id', clienteId)
+          .eq('fecha', fecha)
+          .order('created_at', { ascending: false })
+          .limit(10)
       ]);
+
+      setEnviosDia(enviosRes.data || []);
 
       if (fechasRes.data) {
         const counts = new Map<string, number>();
@@ -622,11 +646,145 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
       if (refrescarDatos) {
         await refrescarDatos();
       }
+      return true;
     } catch (err: any) {
       console.error('Error guardando tablero diario:', err);
       toast.error('Error al guardar: ' + (err?.message || err), 'Error de Guardado');
+      return false;
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDispatchBoard = async () => {
+    if (!clienteId || !fecha) return;
+    setDispatching(true);
+    try {
+      const { data, error } = await supabase.rpc('dispatch_daily_board', {
+        p_cliente_id: clienteId,
+        p_fecha: fecha,
+        p_tipo: tipo
+      });
+      if (error) throw error;
+
+      const desp = Number(data?.despachados || 0);
+      const yaDesp = Number(data?.ya_despachados || 0);
+      const sinAsig = Number(data?.sin_asignar || 0);
+
+      if (desp > 0) {
+        toast.success(
+          `Se despacharon ${desp} móvil(es) a la App de Conductores.${sinAsig > 0 ? ` (${sinAsig} móvil/es quedaron pendientes por falta de conductor/vehículo).` : ''}`,
+          'Despacho Masivo'
+        );
+      } else if (yaDesp > 0) {
+        toast.info(
+          `Los ${yaDesp} móvil(es) asignados ya estaban despachados.${sinAsig > 0 ? ` (${sinAsig} sin conductor/vehículo).` : ''}`,
+          'Sin Pendientes'
+        );
+      } else {
+        toast.warning(
+          'No hay móviles guardados con Conductor y Vehículo asignados para despachar. Guarda primero la programación con chofer y vehículo.',
+          'Falta Asignación'
+        );
+      }
+
+      await loadDayData();
+      if (refrescarDatos) await refrescarDatos();
+    } catch (err: any) {
+      toast.error('Error al despachar móviles: ' + (err?.message || err), 'Fallo de Despacho');
+    } finally {
+      setDispatching(false);
+    }
+  };
+
+  const handleOpenEmailModal = () => {
+    const hasMoviles = blocks.some(b => b.moviles.some(m => m.pasajeros.length > 0));
+    if (!hasMoviles) {
+      toast.warning('Agrega o genera al menos un móvil con pasajeros antes de enviar el correo.', 'Tablero Vacío');
+      return;
+    }
+    const fechaTxt = formatSpanishDateHeader(fecha);
+    const defaultSubj =
+      tipo === 'recogidas'
+        ? `Recogidas ${sedeNombre} — ${fechaTxt} (${activeClienteNombre})`
+        : `Zarpes ${sedeNombre} — ${fechaTxt} (${activeClienteNombre})`;
+    setEmailAsunto(defaultSubj);
+
+    const configured: string[] = Array.isArray(activeCliente?.emailsNotificacion)
+      ? activeCliente.emailsNotificacion
+      : Array.isArray(activeCliente?.emails_notificacion)
+        ? activeCliente.emails_notificacion
+        : [];
+    const fallbackContact = activeCliente?.contactoEmail || activeCliente?.contacto_email;
+    const initialList = configured.length > 0 ? [...configured] : fallbackContact ? [fallbackContact] : [];
+    setEmailDestinatarios(initialList);
+    setEmailNuevoDest('');
+    setEmailNotaExtra('');
+    setEmailAutoPublish(true);
+    setShowEmailModal(true);
+  };
+
+  const handleAddEmailDest = () => {
+    const clean = emailNuevoDest.trim().toLowerCase();
+    if (!clean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) {
+      toast.warning('Ingresa un correo electrónico válido.', 'Correo Inválido');
+      return;
+    }
+    if (!emailDestinatarios.includes(clean)) {
+      setEmailDestinatarios(prev => [...prev, clean]);
+    }
+    setEmailNuevoDest('');
+  };
+
+  const handleConfirmSendEmail = async () => {
+    if (emailDestinatarios.length === 0) {
+      toast.warning('Debes agregar al menos un correo destinatario.', 'Destinatario Requerido');
+      return;
+    }
+    setSendingEmail(true);
+    try {
+      // Asegurar que lo último editado en pantalla esté guardado (y publicado si el check está activo)
+      const savedOk = await handleSavePlan(emailAutoPublish ? true : publicadoCliente);
+      if (!savedOk) {
+        setSendingEmail(false);
+        return;
+      }
+
+      const { data, error: edgeError } = await supabase.functions.invoke('send-schedule-email', {
+        body: {
+          cliente_id: clienteId,
+          fecha,
+          tipo,
+          destinatarios: emailDestinatarios,
+          asunto: emailAsunto.trim() || undefined,
+          nota_extra: emailNotaExtra.trim() || undefined
+        }
+      });
+
+      if (edgeError) {
+        let msg = edgeError.message || 'Error desconocido al invocar envío de correo.';
+        try {
+          if ((edgeError as any).context && typeof (edgeError as any).context.json === 'function') {
+            const errBody = await (edgeError as any).context.json();
+            msg = errBody?.error || errBody?.message || msg;
+          }
+        } catch {
+          // mantener msg original
+        }
+        throw new Error(msg);
+      }
+
+      toast.success(
+        `Correo de ${tipo === 'recogidas' ? 'Recogidas' : 'Zarpes'} enviado con éxito vía Resend a ${data?.destinatarios?.length || emailDestinatarios.length} destinatario(s).`,
+        'Correo Enviado'
+      );
+      setShowEmailModal(false);
+      await loadDayData();
+    } catch (err: any) {
+      console.error('Error enviando correo Resend:', err);
+      toast.error('No se pudo enviar el correo: ' + (err?.message || err), 'Error de Envío');
+    } finally {
+      setSendingEmail(false);
     }
   };
 
@@ -865,7 +1023,7 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
               type="button"
               onClick={() => handleSavePlan(false)}
               disabled={saving || loading}
-              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] bg-white dark:bg-[#0D1117] hover:bg-slate-50 dark:hover:bg-[#212A38] text-slate-800 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="px-3 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] bg-white dark:bg-[#0D1117] hover:bg-slate-50 dark:hover:bg-[#212A38] text-slate-800 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
               <span>Guardar Borrador</span>
@@ -874,13 +1032,64 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
               type="button"
               onClick={() => handleSavePlan(true)}
               disabled={saving || loading}
-              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+              className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-              <span>Guardar y Publicar al Cliente</span>
+              <span>Publicar al Cliente</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenEmailModal}
+              disabled={saving || loading || sendingEmail}
+              className="px-3.5 py-2 rounded-lg bg-[#132238] hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              <Mail className="w-3.5 h-3.5 text-teal-300" />
+              <span>Enviar Correo ({tipo === 'recogidas' ? 'Recogidas' : 'Zarpes'})</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDispatchBoard}
+              disabled={dispatching || saving || loading}
+              title="Envía todos los móviles asignados de este tablero a la App de Conductores"
+              className="px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {dispatching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Truck className="w-3.5 h-3.5" />}
+              <span>Despachar Móviles</span>
             </button>
           </div>
         </div>
+
+        {/* Historial de correos enviados ese día */}
+        {enviosDia.length > 0 && (
+          <div className="pt-2 border-t border-slate-100 dark:border-[#212A38] flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="font-bold text-slate-500 dark:text-slate-400 uppercase text-[10px]">
+              Correos enviados ({fecha.split('-').reverse().join('/')}):
+            </span>
+            {enviosDia.slice(0, 4).map(env => (
+              <span
+                key={env.id}
+                title={env.error_detalle || `Destinatarios: ${(env.destinatarios || []).join(', ')}`}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold border ${
+                  env.estado === 'enviado'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800'
+                    : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800'
+                }`}
+              >
+                {env.estado === 'enviado' ? (
+                  <CheckCircle2 className="w-3 h-3" />
+                ) : (
+                  <AlertTriangle className="w-3 h-3" />
+                )}
+                <span className="capitalize">{env.tipo}</span>
+                <span>·</span>
+                <span className="font-mono">
+                  {new Date(env.created_at).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}
+                </span>
+                <span>({(env.destinatarios || []).length})</span>
+              </span>
+            ))}
+          </div>
+        )}
         {/* Pills de fechas con turnos cargados para saltar con 1 clic */}
         {fechasCargadas.length > 0 && (
           <div className="pt-2 border-t border-slate-100 dark:border-[#212A38] space-y-1.5">
@@ -1575,6 +1784,156 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal de Confirmación y Envío de Correo vía Resend */}
+      {showEmailModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#161D27] border border-slate-200 dark:border-[#212A38] rounded-xl shadow-2xl max-w-lg w-full overflow-hidden">
+            <div className="bg-[#132238] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-teal-300 block">
+                  Envío vía Resend · {tipo === 'recogidas' ? 'Mensaje 1: Recogidas' : 'Mensaje 2: Zarpes'}
+                </span>
+                <h3 className="text-base font-bold mt-0.5">
+                  Enviar Programación a {activeClienteNombre}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEmailModal(false)}
+                disabled={sendingEmail}
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div>
+                <label className="font-bold text-slate-700 dark:text-gray-200 block mb-1">
+                  Asunto del Correo
+                </label>
+                <input
+                  type="text"
+                  value={emailAsunto}
+                  onChange={e => setEmailAsunto(e.target.value)}
+                  className="enterprise-input w-full text-xs font-semibold"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <label className="font-bold text-slate-700 dark:text-gray-200 block">
+                  Destinatarios ({emailDestinatarios.length})
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={emailNuevoDest}
+                    onChange={e => setEmailNuevoDest(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddEmailDest();
+                      }
+                    }}
+                    placeholder="Agregar correo (ej. coordinador@acciona.cl)"
+                    className="enterprise-input flex-1 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddEmailDest}
+                    className="px-3 py-1.5 rounded bg-teal-600 hover:bg-teal-700 text-white font-bold cursor-pointer"
+                  >
+                    + Agregar
+                  </button>
+                </div>
+
+                {emailDestinatarios.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {emailDestinatarios.map(dest => (
+                      <span
+                        key={dest}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300 font-medium"
+                      >
+                        <span>{dest}</span>
+                        <button
+                          type="button"
+                          onClick={() => setEmailDestinatarios(prev => prev.filter(x => x !== dest))}
+                          className="text-teal-600 hover:text-red-500 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-amber-600 font-semibold">
+                    Agrega al menos un correo destinatario (también puedes guardarlos fijos en Clientes y Tarifas).
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 dark:text-gray-200 block mb-1">
+                  Observación adicional (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={emailNotaExtra}
+                  onChange={e => setEmailNotaExtra(e.target.value)}
+                  placeholder="Ej. Confirmar salidas pendientes antes de las 12:00 hrs"
+                  className="enterprise-input w-full text-xs"
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-lg bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-[#212A38] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={emailAutoPublish}
+                  onChange={e => setEmailAutoPublish(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <div>
+                  <div className="font-bold text-slate-800 dark:text-white">
+                    Guardar y publicar en el Portal Cliente antes de enviar
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Garantiza que el correo y el Portal del Cliente muestren exactamente los mismos horarios.
+                  </div>
+                </div>
+              </label>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-[#212A38] bg-slate-50 dark:bg-[#0D1117] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowEmailModal(false)}
+                disabled={sendingEmail}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSendEmail}
+                disabled={sendingEmail || emailDestinatarios.length === 0}
+                className="px-5 py-2 rounded-lg bg-[#132238] hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                {sendingEmail ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Enviando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Mail className="w-4 h-4 text-teal-300" />
+                    <span>Enviar Correo Ahora</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>

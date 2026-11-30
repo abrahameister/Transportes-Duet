@@ -600,7 +600,7 @@ export const ClientPortalB2B: React.FC = () => {
                   cliente_id: activeClient?.id || '',
                   cliente_nombre: activeClient?.nombreCorporativo || '',
                   emails_notificacion: [],
-                  sede_nombre: 'Aeropuerto',
+                  sede_nombre: 'Aeropuerto de Concepción',
                   fecha: boardFecha,
                   tipo: boardTipo,
                   publicado_cliente: false,
