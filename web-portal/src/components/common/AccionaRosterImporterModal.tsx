@@ -324,7 +324,7 @@ export const AccionaRosterImporterModal: React.FC<AccionaRosterImporterModalProp
           <button
             type="button"
             onClick={handleConfirmImport}
-            disabled={!parsed || isImporting}
+            disabled={!parsed || isImporting || countShiftsInRange === 0}
             className="px-5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-bold shadow-sm inline-flex items-center gap-1.5 cursor-pointer"
           >
             {isImporting ? (

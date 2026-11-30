@@ -35,7 +35,7 @@ export interface AccionaRosterParseResult {
   advertencias: string[];
 }
 
-const NON_WORKING_CODES = new Set(['LI', 'DOM', 'LM', 'VA', 'CUR', 'CURSO', 'LS', 'LIBRE', 'VAC', 'LIC']);
+const NON_WORKING_CODES = new Set(['LI', 'DOM', 'LM', 'VA', 'CUR', 'CURSO', 'LS', 'SL', 'LIBRE', 'VAC', 'LIC']);
 
 const LOWERCASE_PARTICLES = new Set(['de', 'del', 'la', 'las', 'los', 'y', 'e', 'san']);
 
@@ -156,19 +156,53 @@ function toIsoDate(val: unknown): string | null {
 }
 
 function extractDateColumnsFromRow(row: unknown[]): Array<{ col: number; fecha: string }> {
-  const cols: Array<{ col: number; fecha: string }> = [];
+  const rawCols: Array<{ col: number; fecha: string }> = [];
   for (let c = 0; c < row.length; c++) {
     const iso = toIsoDate(row[c]);
     if (iso) {
-      cols.push({ col: c, fecha: iso });
+      rawCols.push({ col: c, fecha: iso });
     }
   }
-  return cols;
+  if (rawCols.length === 0) return [];
+
+  // Normalizar cruce de año (ej. 2026-12-31 seguido de 2026-01-01 => 2027-01-01)
+  // y descartar fechas sueltas fuera de secuencia al final de la hoja (ej. 2026-11-01)
+  const cleaned: Array<{ col: number; fecha: string }> = [];
+  const seenDates = new Set<string>();
+  let prevDate = rawCols[0].fecha;
+  cleaned.push(rawCols[0]);
+  seenDates.add(prevDate);
+
+  for (let i = 1; i < rawCols.length; i++) {
+    let cur = rawCols[i].fecha;
+    const [py, pm] = prevDate.split('-').map(Number);
+    const [cy, cm, cd] = cur.split('-').map(Number);
+
+    // Si veníamos de diciembre y la celda siguiente dice enero del mismo año,
+    // o si ya cruzamos a enero del año siguiente pero el Excel mantiene el año anterior (ej. 2026-01-02 tras 2027-01-01)
+    if ((pm === 12 && cm === 1 && cy === py) || (pm === 1 && cm === 1 && cy === py - 1)) {
+      cur = `${cy + 1}-01-${String(cd).padStart(2, '0')}`;
+    }
+
+    // Descartar fechas sueltas que retroceden en el tiempo (ej. celda auxiliar 2026-11-01 al final)
+    if (cur <= prevDate) {
+      continue;
+    }
+
+    if (!seenDates.has(cur)) {
+      cleaned.push({ col: rawCols[i].col, fecha: cur });
+      seenDates.add(cur);
+      prevDate = cur;
+    }
+  }
+
+  return cleaned;
 }
 
 function isSummaryOrNoiseRow(apellidos: string, nombres: string): boolean {
   const combined = `${apellidos} ${nombres}`.trim().toUpperCase();
   if (!combined) return true;
+  if (/^R\d{2,4}$/.test(combined)) return true;
   if (combined.includes('TURNO FALTANTE')) return true;
   if (combined.includes('SERVICIO AL PASAJERO')) return true;
   if (combined.includes('OPERACIONES')) return true;
@@ -345,7 +379,7 @@ export function parseAccionaRosterWorkbook(workbook: XLSX.WorkBook): AccionaRost
     );
   }
 
-  const fechas = dateColumns.map(d => d.fecha);
+  const fechas = [...new Set(dateColumns.map(d => d.fecha))].sort((a, b) => a.localeCompare(b));
 
   return {
     sheetName: targetSheetName,

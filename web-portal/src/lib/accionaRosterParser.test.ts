@@ -137,4 +137,30 @@ describe('accionaRosterParser', () => {
     const juanDavid = result.trabajadores.find(t => t.nombre_completo.includes('Juan David Morales'));
     expect(juanDavid).toBeDefined();
   });
+
+  it('corrige cruce de año (2026-12-31 -> 2026-01-01 => 2027-01-01) y descarta fechas sueltas fuera de orden al final', () => {
+    const aoa: unknown[][] = [
+      [],
+      [
+        '', '', 'JORRNADA', 'OBS', '', '', '', '', '1234', '', 'SPAX',
+        '2026-12-27', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31',
+        '2026-01-01', '2026-01-02', '2026-11-01'
+      ],
+      [
+        '', '', 42, 'SUPERVISOR', '', 'SI', 'SI', 'X', '13309067-3', 'ARRIAGADA VALENZUELA', 'LORETO',
+        '0400-1300 (8)', 'LI', '0400-1400 (9)', '0600-1500 (8)', '0530-1430 (8)',
+        'VA', 'VA', ''
+      ]
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Hoja1');
+
+    const res = parseAccionaRosterWorkbook(wb);
+    expect(res.fechaInicio).toBe('2026-12-27');
+    expect(res.fechaFin).toBe('2027-01-02');
+    expect(res.fechas).not.toContain('2026-11-01');
+    expect(res.totalTurnosActivos).toBe(4);
+  });
 });
