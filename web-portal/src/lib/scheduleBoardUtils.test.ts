@@ -158,7 +158,8 @@ describe('scheduleBoardUtils', () => {
       { turno_id: 't2', pasajero_id: 'p2', nombre: 'Genesis Retamal', comuna: 'San Pedro de la Paz', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true },
       { turno_id: 't3', pasajero_id: 'p3', nombre: 'Leticia Gomez', comuna: 'Hualpén', hora_entrada: '04:00', hora_salida: '14:00', salida_dia_siguiente: false, usa_movilizacion: true },
       { turno_id: 't4', pasajero_id: 'p4', nombre: 'Sebastian Sanhueza', comuna: 'Talcahuano', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true },
-      { turno_id: 't5', pasajero_id: 'p5', nombre: 'Karla Moncada', comuna: 'Concepción', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: false }
+      { turno_id: 't5', pasajero_id: 'p5', nombre: 'Karla Moncada', comuna: 'Concepción', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: false },
+      { turno_id: 't6', pasajero_id: 'p6', nombre: 'Pedro Chiguayante', comuna: 'Chiguayante', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true }
     ];
 
     const blocks = buildSuggestedDailyBlocks(shifts, 'recogidas', 7);

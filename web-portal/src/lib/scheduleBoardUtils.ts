@@ -323,9 +323,10 @@ export interface DailyShiftInput {
   salida_dia_siguiente: boolean;
   requiere_transporte?: boolean; // Fijo del pasajero (Nómina)
   usa_movilizacion?: boolean; // Puntual de ese día (Turnos Cargados)
+  fuera_radio?: boolean; // Marcado fuera de radio en Nómina o comuna fuera de radio
 }
 
-export type CorridorKey = 'SAN_PEDRO_CCP' | 'THNO_HLPN' | 'OTROS';
+export type CorridorKey = 'SAN_PEDRO_CCP' | 'THNO_HLPN' | 'FUERA_RADIO' | 'OTROS';
 
 export interface CorridorClassification {
   key: CorridorKey;
@@ -333,6 +334,7 @@ export interface CorridorClassification {
   corridorPriority: number;
   /** Orden geográfico hacia el Aeropuerto de Concepción (menor = más lejano, se recoge primero) */
   stopOrder: number;
+  outOfRadius?: boolean;
 }
 
 function normalizeGeoText(text?: string | null): string {
@@ -343,11 +345,18 @@ function normalizeGeoText(text?: string | null): string {
     .trim();
 }
 
+export function isComunaFueraDeRadio(comuna?: string | null, direccion?: string | null): boolean {
+  const com = normalizeGeoText(comuna);
+  const full = `${com} ${normalizeGeoText(direccion)}`.trim();
+  return /\bchiguayante\b/.test(com || full);
+}
+
 /**
  * Clasifica a un pasajero en los corredores operacionales del Gran Concepción
  * hacia el Aeropuerto Carriel Sur (Concepción):
- *  - SAN PEDRO - CCP: Lota / Coronel -> San Pedro de la Paz -> Hualqui / Chiguayante -> Concepción -> Tomé / Penco
+ *  - SAN PEDRO - CCP: San Pedro de la Paz -> Concepción (y sectores conectados dentro de radio)
  *  - THNO - HLPN: Talcahuano -> Hualpén
+ *  - FUERA DE RADIO: Chiguayante (excluido de generación automática)
  *  - SIN SECTOR: sin comuna o fuera de los corredores habituales
  */
 export function classifyConcepcionCorridor(
@@ -356,6 +365,17 @@ export function classifyConcepcionCorridor(
 ): CorridorClassification {
   const com = normalizeGeoText(comuna);
   const full = `${com} ${normalizeGeoText(direccion)}`.trim();
+
+  // 0. Comunas fuera de radio operacional (Chiguayante)
+  if (isComunaFueraDeRadio(comuna, direccion)) {
+    return {
+      key: 'FUERA_RADIO',
+      label: 'FUERA DE RADIO',
+      corridorPriority: 99,
+      stopOrder: 99,
+      outOfRadius: true
+    };
+  }
 
   // 1. Corredor THNO - HLPN (Península Talcahuano / Hualpén)
   if (
@@ -369,7 +389,7 @@ export function classifyConcepcionCorridor(
     return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 35 };
   }
 
-  // 2. Corredor SAN PEDRO - CCP (Sur / Centro / Oriente)
+  // 2. Corredor SAN PEDRO - CCP (San Pedro de la Paz -> Concepción)
   if (/\blota\b/.test(com || full)) {
     return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 10 };
   }
@@ -385,9 +405,6 @@ export function classifyConcepcionCorridor(
   }
   if (/\bhualqui\b/.test(com || full)) {
     return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 25 };
-  }
-  if (/\bchiguayante\b/.test(com || full)) {
-    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 30 };
   }
   if (
     /\b(concepcion|ccp|nonguen|collao|palomares|barrio norte|lorenzo arenas|lomas de san|pedro de valdivia|aguitas)\b/.test(
@@ -411,7 +428,7 @@ export function classifyConcepcionCorridor(
     if (/\b(hualpen|hlpn)\b/.test(full)) {
       return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 35 };
     }
-    if (/\b(san pedro|concepcion|chiguayante|penco|coronel|tome|hualqui|lota)\b/.test(full)) {
+    if (/\b(san pedro|concepcion|penco|coronel|tome|hualqui|lota)\b/.test(full)) {
       return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 35 };
     }
   }
@@ -423,6 +440,7 @@ export function classifyConcepcionCorridor(
  * Construye una propuesta inicial de bloques/móviles para un día dado
  * a partir de los turnos importados del rol de Acciona, agrupando por corredor
  * geográfico (SAN PEDRO - CCP vs THNO - HLPN) y ordenando paradas hacia/desde el Aeropuerto.
+ * Excluye automáticamente pasajeros sin transporte, excluidos por el día o fuera de radio (ej. Chiguayante).
  */
 export function buildSuggestedDailyBlocks(
   shifts: DailyShiftInput[],
@@ -430,7 +448,11 @@ export function buildSuggestedDailyBlocks(
   maxPaxPerMovil = 7
 ): Array<{ hora_bloque: string; moviles: BoardMovil[] }> {
   const activeShifts = shifts.filter(
-    s => s.requiere_transporte !== false && s.usa_movilizacion !== false
+    s =>
+      s.requiere_transporte !== false &&
+      s.usa_movilizacion !== false &&
+      s.fuera_radio !== true &&
+      !isComunaFueraDeRadio(s.comuna, s.direccion)
   );
   const grouped = new Map<string, DailyShiftInput[]>();
 
