@@ -1,0 +1,1584 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  UploadCloud,
+  Sparkles,
+  Save,
+  Send,
+  Eye,
+  Edit3,
+  Plus,
+  Trash2,
+  ArrowUp,
+  ArrowDown,
+  Users,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  X,
+  Search,
+  MapPin
+} from 'lucide-react';
+import { supabase } from '../../lib/supabase';
+import { useApp } from '../../context/AppContext';
+import { useToast } from '../ui/Toast';
+import {
+  buildSuggestedDailyBlocks,
+  suggestPickupTimesForMovil,
+  formatTimeShort,
+  getSpanishMonthName,
+  type BoardType,
+  type BoardMovil,
+  type BoardPassengerRow,
+  type DailyScheduleBoardData,
+  type DailyShiftInput
+} from '../../lib/scheduleBoardUtils';
+import { DailyScheduleBoard } from '../common/DailyScheduleBoard';
+import { AccionaRosterImporterModal } from '../common/AccionaRosterImporterModal';
+
+interface EditableBlock {
+  id: string;
+  hora_bloque: string; // HH:MM
+  moviles: BoardMovil[];
+}
+
+interface PasajeroCatalogo {
+  id: string;
+  nombre_completo: string;
+  rut: string;
+  telefono: string | null;
+  direccion_defecto: string | null;
+  comuna: string | null;
+  area: string | null;
+  requiere_transporte: boolean;
+  fuera_radio: boolean;
+}
+
+function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays, 12, 0, 0));
+  return dt.toISOString().slice(0, 10);
+}
+
+export const ProgramacionDiariaAccionaView: React.FC = () => {
+  const { clientes, conductores, vehiculos, refrescarDatos } = useApp();
+  const toast = useToast();
+
+  // Seleccionar Acciona por defecto si existe en clientes
+  const defaultClienteId = useMemo(() => {
+    const acciona = clientes.find(c =>
+      (c.nombreCorporativo || c.nombre_corporativo || '').toLowerCase().includes('acciona')
+    );
+    return acciona?.id || clientes[0]?.id || '';
+  }, [clientes]);
+
+  const [clienteId, setClienteId] = useState<string>(defaultClienteId);
+  const [fecha, setFecha] = useState<string>(getTodayIso());
+  const [tipo, setTipo] = useState<BoardType>('recogidas');
+  const [viewMode, setViewMode] = useState<'editor' | 'turnos' | 'preview'>('editor');
+
+  const [loading, setLoading] = useState<boolean>(false);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [publicadoCliente, setPublicadoCliente] = useState<boolean>(false);
+  const [sedeNombre, setSedeNombre] = useState<string>('Aeropuerto');
+  const [notaProgramacion, setNotaProgramacion] = useState<string>('');
+  const [maxPaxMovil, setMaxPaxMovil] = useState<number>(7);
+
+  const [blocks, setBlocks] = useState<EditableBlock[]>([]);
+  const [turnosDia, setTurnosDia] = useState<DailyShiftInput[]>([]);
+  const [fechasCargadas, setFechasCargadas] = useState<Array<{ fecha: string; total: number }>>([]);
+  const [pasajerosCatalogo, setPasajerosCatalogo] = useState<PasajeroCatalogo[]>([]);
+
+  const [showImporterModal, setShowImporterModal] = useState<boolean>(false);
+  const [showNominaDrawer, setShowNominaDrawer] = useState<boolean>(false);
+  const [nominaSearch, setNominaSearch] = useState<string>('');
+  const [savingPaxId, setSavingPaxId] = useState<string | null>(null);
+
+  // Mantener clienteId sincronizado cuando carguen clientes
+  useEffect(() => {
+    if (!clienteId && defaultClienteId) {
+      setClienteId(defaultClienteId);
+    }
+  }, [clienteId, defaultClienteId]);
+
+  const activeCliente = useMemo(
+    () => clientes.find(c => c.id === clienteId),
+    [clientes, clienteId]
+  );
+
+  const activeClienteNombre =
+    activeCliente?.nombreCorporativo || activeCliente?.nombre_corporativo || 'Cliente';
+
+  const loadDayData = useCallback(async () => {
+    if (!clienteId || !fecha) return;
+    setLoading(true);
+    try {
+      const [boardRes, turnosRes, paxRes, fechasRes] = await Promise.all([
+        supabase.rpc('get_daily_schedule_board', {
+          p_cliente_id: clienteId,
+          p_fecha: fecha,
+          p_tipo: tipo
+        }),
+        supabase
+          .from('turnos_pasajeros')
+          .select(
+            'id, pasajero_id, fecha, hora_entrada, hora_salida, salida_dia_siguiente, direccion_recogida, area, estado, pasajero:pasajeros(id, nombre_completo, comuna, direccion_defecto, area, requiere_transporte, fuera_radio)'
+          )
+          .eq('cliente_corporativo_id', clienteId)
+          .eq('fecha', fecha)
+          .neq('estado', 'cancelado'),
+        supabase
+          .from('pasajeros')
+          .select('id, nombre_completo, rut, telefono, direccion_defecto, comuna, area, requiere_transporte, fuera_radio')
+          .eq('cliente_corporativo_id', clienteId)
+          .eq('estado', 'activo')
+          .order('nombre_completo', { ascending: true }),
+        supabase
+          .from('turnos_pasajeros')
+          .select('fecha')
+          .eq('cliente_corporativo_id', clienteId)
+          .neq('estado', 'cancelado')
+          .order('fecha', { ascending: true })
+          .limit(3000)
+      ]);
+
+      if (fechasRes.data) {
+        const counts = new Map<string, number>();
+        for (const row of fechasRes.data as Array<{ fecha: string }>) {
+          if (row.fecha) {
+            counts.set(row.fecha, (counts.get(row.fecha) || 0) + 1);
+          }
+        }
+        setFechasCargadas(
+          [...counts.entries()].map(([f, total]) => ({ fecha: f, total }))
+        );
+      } else {
+        setFechasCargadas([]);
+      }
+
+      if (paxRes.data) {
+        setPasajerosCatalogo(paxRes.data as PasajeroCatalogo[]);
+      }
+
+      if (turnosRes.data) {
+        const mappedTurnos: DailyShiftInput[] = (turnosRes.data as any[]).map(t => ({
+          turno_id: t.id,
+          pasajero_id: t.pasajero_id,
+          nombre: t.pasajero?.nombre_completo || 'Pasajero',
+          area: t.area || t.pasajero?.area || null,
+          comuna: t.pasajero?.comuna || null,
+          direccion: t.direccion_recogida || t.pasajero?.direccion_defecto || null,
+          hora_entrada: formatTimeShort(t.hora_entrada) || '05:00',
+          hora_salida: formatTimeShort(t.hora_salida),
+          salida_dia_siguiente: Boolean(t.salida_dia_siguiente),
+          requiere_transporte: t.pasajero?.requiere_transporte !== false
+        }));
+        setTurnosDia(mappedTurnos);
+      } else {
+        setTurnosDia([]);
+      }
+
+      if (boardRes.error) {
+        console.error('Error cargando tablero diario:', boardRes.error);
+        toast.error('No se pudo cargar el tablero: ' + boardRes.error.message, 'Error');
+        setBlocks([]);
+      } else if (boardRes.data) {
+        const boardData = boardRes.data as DailyScheduleBoardData;
+        setSedeNombre(boardData.sede_nombre || 'Aeropuerto');
+        setPublicadoCliente(Boolean(boardData.publicado_cliente));
+        const mes = getSpanishMonthName(fecha);
+        const defaultNota =
+          tipo === 'recogidas'
+            ? `Hora de salida según rol de turnos ${mes}`.trim()
+            : `Horarios de zarpe según rol de turnos ${mes}`.trim();
+        setNotaProgramacion(boardData.nota_programacion || defaultNota);
+
+        // Agrupar viajes existentes por bloque
+        const grouped = new Map<string, BoardMovil[]>();
+        for (const v of boardData.viajes || []) {
+          const horaKey =
+            tipo === 'recogidas'
+              ? formatTimeShort(v.hora_ingreso) || '05:00'
+              : formatTimeShort(v.hora_zarpe) || '14:00';
+          const list = grouped.get(horaKey) || [];
+          list.push(v);
+          grouped.set(horaKey, list);
+        }
+
+        const editableBlocks: EditableBlock[] = [...grouped.entries()].map(([hora, movs], idx) => ({
+          id: `blk-${hora}-${idx}`,
+          hora_bloque: hora,
+          moviles: movs.sort((a, b) => (a.orden_movil || 1) - (b.orden_movil || 1))
+        }));
+
+        setBlocks(editableBlocks);
+      }
+    } catch (err: any) {
+      console.error('Excepción cargando programación diaria:', err);
+      toast.error('Error cargando programación: ' + (err?.message || err), 'Error');
+    } finally {
+      setLoading(false);
+    }
+  }, [clienteId, fecha, tipo, toast]);
+
+  useEffect(() => {
+    loadDayData();
+  }, [loadDayData]);
+
+  // IDs de pasajeros ya ubicados en algún móvil del tablero actual
+  const assignedPassengerIds = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of blocks) {
+      for (const m of b.moviles) {
+        for (const p of m.pasajeros) {
+          set.add(p.pasajero_id);
+        }
+      }
+    }
+    return set;
+  }, [blocks]);
+
+  const unassignedTurnos = useMemo(
+    () => turnosDia.filter(t => t.requiere_transporte !== false && !assignedPassengerIds.has(t.pasajero_id)),
+    [turnosDia, assignedPassengerIds]
+  );
+
+  const paxSinComunaCount = useMemo(
+    () =>
+      pasajerosCatalogo.filter(
+        p => p.requiere_transporte && (!p.comuna || !p.comuna.trim())
+      ).length,
+    [pasajerosCatalogo]
+  );
+
+  // Construir objeto DailyScheduleBoardData en vivo para la Vista Previa
+  const previewBoardData: DailyScheduleBoardData = useMemo(() => {
+    const flatViajes: BoardMovil[] = [];
+    for (const b of blocks) {
+      b.moviles.forEach((m, mIdx) => {
+        if (m.pasajeros.length === 0) return;
+        const condObj = conductores.find(c => c.id === m.conductor_id);
+        const vehObj = vehiculos.find(v => v.id === m.vehiculo_id);
+        flatViajes.push({
+          ...m,
+          orden_movil: mIdx + 1,
+          hora_ingreso: tipo === 'recogidas' ? b.hora_bloque : null,
+          hora_zarpe: tipo === 'zarpes' ? m.hora_zarpe || b.hora_bloque : null,
+          conductor_nombre: condObj?.nombreCompleto || m.conductor_nombre || null,
+          vehiculo_patente: vehObj?.patente || vehObj?.placa || m.vehiculo_patente || null
+        });
+      });
+    }
+
+    return {
+      cliente_id: clienteId,
+      cliente_nombre: activeClienteNombre,
+      emails_notificacion: activeCliente?.emails_notificacion || activeCliente?.emailsNotificacion || [],
+      sede_nombre: sedeNombre,
+      fecha,
+      tipo,
+      nota_programacion: notaProgramacion,
+      publicado_cliente: publicadoCliente,
+      viajes: flatViajes
+    };
+  }, [
+    blocks,
+    conductores,
+    vehiculos,
+    tipo,
+    clienteId,
+    activeClienteNombre,
+    activeCliente,
+    sedeNombre,
+    fecha,
+    notaProgramacion,
+    publicadoCliente
+  ]);
+
+  const handleGenerateProposal = () => {
+    if (turnosDia.length === 0) {
+      toast.warning('No hay turnos importados para esta fecha. Sube primero el rol Excel de Acciona.', 'Sin turnos');
+      return;
+    }
+    if (blocks.length > 0) {
+      const ok = window.confirm(
+        'Ya existen bloques en el editor para esta fecha. ¿Deseas reemplazar el borrador actual con una propuesta automática desde el rol?'
+      );
+      if (!ok) return;
+    }
+    const suggested = buildSuggestedDailyBlocks(turnosDia, tipo, maxPaxMovil);
+    setBlocks(
+      suggested.map((b, idx) => ({
+        id: `blk-gen-${b.hora_bloque}-${idx}`,
+        hora_bloque: b.hora_bloque,
+        moviles: b.moviles
+      }))
+    );
+    toast.success(`Propuesta generada con ${suggested.length} bloque(s) horario(s).`, 'Propuesta Lista');
+  };
+
+  const handleAddBlock = () => {
+    const defaultHora = tipo === 'recogidas' ? '05:00' : '14:00';
+    setBlocks(prev => [
+      ...prev,
+      {
+        id: `blk-${Date.now()}`,
+        hora_bloque: defaultHora,
+        moviles: [
+          {
+            etiqueta_movil: 'Móvil 01',
+            orden_movil: 1,
+            hora_ingreso: tipo === 'recogidas' ? defaultHora : null,
+            hora_llegada_estimada: tipo === 'recogidas' ? '04:55' : null,
+            hora_zarpe: tipo === 'zarpes' ? defaultHora : null,
+            pasajeros: []
+          }
+        ]
+      }
+    ]);
+  };
+
+  const handleRemoveBlock = (blockId: string) => {
+    setBlocks(prev => prev.filter(b => b.id !== blockId));
+  };
+
+  const handleUpdateBlockHora = (blockId: string, newHora: string) => {
+    setBlocks(prev =>
+      prev.map(b =>
+        b.id === blockId
+          ? {
+              ...b,
+              hora_bloque: newHora,
+              moviles: b.moviles.map(m => ({
+                ...m,
+                hora_ingreso: tipo === 'recogidas' ? newHora : m.hora_ingreso,
+                hora_zarpe: tipo === 'zarpes' ? newHora : m.hora_zarpe
+              }))
+            }
+          : b
+      )
+    );
+  };
+
+  const handleAddMovil = (blockId: string) => {
+    setBlocks(prev =>
+      prev.map(b => {
+        if (b.id !== blockId) return b;
+        const nextNum = b.moviles.length + 1;
+        return {
+          ...b,
+          moviles: [
+            ...b.moviles,
+            {
+              etiqueta_movil: `Móvil ${String(nextNum).padStart(2, '0')}`,
+              orden_movil: nextNum,
+              hora_ingreso: tipo === 'recogidas' ? b.hora_bloque : null,
+              hora_llegada_estimada: tipo === 'recogidas' ? b.moviles[0]?.hora_llegada_estimada || null : null,
+              hora_zarpe: tipo === 'zarpes' ? b.hora_bloque : null,
+              pasajeros: []
+            }
+          ]
+        };
+      })
+    );
+  };
+
+  const handleRemoveMovil = (blockId: string, movilIdx: number) => {
+    setBlocks(prev =>
+      prev.map(b =>
+        b.id === blockId
+          ? { ...b, moviles: b.moviles.filter((_, i) => i !== movilIdx) }
+          : b
+      )
+    );
+  };
+
+  const handleUpdateMovil = (blockId: string, movilIdx: number, patch: Partial<BoardMovil>) => {
+    setBlocks(prev =>
+      prev.map(b => {
+        if (b.id !== blockId) return b;
+        return {
+          ...b,
+          moviles: b.moviles.map((m, i) => (i === movilIdx ? { ...m, ...patch } : m))
+        };
+      })
+    );
+  };
+
+  const handleSuggestTimesForMovil = (blockId: string, movilIdx: number) => {
+    setBlocks(prev =>
+      prev.map(b => {
+        if (b.id !== blockId) return b;
+        return {
+          ...b,
+          moviles: b.moviles.map((m, i) => {
+            if (i !== movilIdx || m.pasajeros.length === 0) return m;
+            const sug = suggestPickupTimesForMovil(b.hora_bloque, m.pasajeros.length);
+            return {
+              ...m,
+              hora_llegada_estimada: sug.hora_llegada_estimada,
+              pasajeros: m.pasajeros.map((p, pIdx) => ({
+                ...p,
+                hora_recogida: sug.horas_recogida[pIdx]
+              }))
+            };
+          })
+        };
+      })
+    );
+  };
+
+  const handleAddPassengerToMovil = (blockId: string, movilIdx: number, pasajeroId: string) => {
+    if (!pasajeroId) return;
+    const turno = turnosDia.find(t => t.pasajero_id === pasajeroId);
+    const paxCatalog = pasajerosCatalogo.find(p => p.id === pasajeroId);
+    if (!turno && !paxCatalog) return;
+
+    const newRow: BoardPassengerRow = {
+      pasajero_id: pasajeroId,
+      turno_id: turno?.turno_id || null,
+      orden: 999,
+      nombre: turno?.nombre || paxCatalog?.nombre_completo || 'Pasajero',
+      area: turno?.area || paxCatalog?.area || null,
+      comuna: turno?.comuna || paxCatalog?.comuna || '',
+      direccion: turno?.direccion || paxCatalog?.direccion_defecto || '',
+      hora_recogida: null,
+      hora_salida: turno ? turno.hora_salida : null, // Si es extra sin turno -> "Por confirmar"
+      salida_dia_siguiente: turno ? turno.salida_dia_siguiente : false
+    };
+
+    setBlocks(prev =>
+      prev.map(b => {
+        if (b.id !== blockId) return b;
+        return {
+          ...b,
+          moviles: b.moviles.map((m, i) => {
+            if (i !== movilIdx) return m;
+            if (m.pasajeros.some(p => p.pasajero_id === pasajeroId)) return m;
+            const nextPax = [...m.pasajeros, newRow].map((p, idx) => ({ ...p, orden: idx + 1 }));
+            return { ...m, pasajeros: nextPax };
+          })
+        };
+      })
+    );
+  };
+
+  const handleUpdatePassenger = (
+    blockId: string,
+    movilIdx: number,
+    paxIdx: number,
+    patch: Partial<BoardPassengerRow>
+  ) => {
+    setBlocks(prev =>
+      prev.map(b => {
+        if (b.id !== blockId) return b;
+        return {
+          ...b,
+          moviles: b.moviles.map((m, i) => {
+            if (i !== movilIdx) return m;
+            return {
+              ...m,
+              pasajeros: m.pasajeros.map((p, j) => (j === paxIdx ? { ...p, ...patch } : p))
+            };
+          })
+        };
+      })
+    );
+  };
+
+  const handleMovePassengerOrder = (blockId: string, movilIdx: number, paxIdx: number, direction: -1 | 1) => {
+    setBlocks(prev =>
+      prev.map(b => {
+        if (b.id !== blockId) return b;
+        return {
+          ...b,
+          moviles: b.moviles.map((m, i) => {
+            if (i !== movilIdx) return m;
+            const target = paxIdx + direction;
+            if (target < 0 || target >= m.pasajeros.length) return m;
+            const copy = [...m.pasajeros];
+            const [item] = copy.splice(paxIdx, 1);
+            copy.splice(target, 0, item);
+            return { ...m, pasajeros: copy.map((p, idx) => ({ ...p, orden: idx + 1 })) };
+          })
+        };
+      })
+    );
+  };
+
+  const handleTransferPassengerMovil = (
+    blockId: string,
+    fromMovilIdx: number,
+    paxIdx: number,
+    toMovilIdx: number
+  ) => {
+    if (fromMovilIdx === toMovilIdx) return;
+    setBlocks(prev =>
+      prev.map(b => {
+        if (b.id !== blockId) return b;
+        const movingPax = b.moviles[fromMovilIdx]?.pasajeros[paxIdx];
+        if (!movingPax) return b;
+        return {
+          ...b,
+          moviles: b.moviles.map((m, i) => {
+            if (i === fromMovilIdx) {
+              return {
+                ...m,
+                pasajeros: m.pasajeros
+                  .filter((_, j) => j !== paxIdx)
+                  .map((p, idx) => ({ ...p, orden: idx + 1 }))
+              };
+            }
+            if (i === toMovilIdx) {
+              return {
+                ...m,
+                pasajeros: [...m.pasajeros, movingPax].map((p, idx) => ({ ...p, orden: idx + 1 }))
+              };
+            }
+            return m;
+          })
+        };
+      })
+    );
+  };
+
+  const handleRemovePassenger = (blockId: string, movilIdx: number, paxIdx: number) => {
+    setBlocks(prev =>
+      prev.map(b => {
+        if (b.id !== blockId) return b;
+        return {
+          ...b,
+          moviles: b.moviles.map((m, i) => {
+            if (i !== movilIdx) return m;
+            return {
+              ...m,
+              pasajeros: m.pasajeros
+                .filter((_, j) => j !== paxIdx)
+                .map((p, idx) => ({ ...p, orden: idx + 1 }))
+            };
+          })
+        };
+      })
+    );
+  };
+
+  const handleSavePlan = async (publicar: boolean) => {
+    if (!clienteId || !fecha) return;
+    setSaving(true);
+    try {
+      const payloadBloques = blocks
+        .map(b => ({
+          hora_bloque: b.hora_bloque,
+          moviles: b.moviles
+            .filter(m => m.pasajeros.length > 0)
+            .map((m, mIdx) => ({
+              viaje_id: m.viaje_id || null,
+              etiqueta_movil: m.etiqueta_movil || `Móvil ${String(mIdx + 1).padStart(2, '0')}`,
+              orden_movil: mIdx + 1,
+              hora_llegada_estimada: tipo === 'recogidas' ? m.hora_llegada_estimada || null : null,
+              hora_zarpe: tipo === 'zarpes' ? m.hora_zarpe || b.hora_bloque : null,
+              conductor_id: m.conductor_id || null,
+              vehiculo_id: m.vehiculo_id || null,
+              pasajeros: m.pasajeros.map((p, pIdx) => ({
+                pasajero_id: p.pasajero_id,
+                turno_id: p.turno_id || null,
+                orden: pIdx + 1,
+                direccion: p.direccion || null,
+                comuna: p.comuna || null,
+                hora_recogida: tipo === 'recogidas' ? p.hora_recogida || null : null,
+                hora_salida: p.hora_salida || null,
+                salida_dia_siguiente: Boolean(p.salida_dia_siguiente)
+              }))
+            }))
+        }))
+        .filter(b => b.moviles.length > 0);
+
+      const { data, error } = await supabase.rpc('save_daily_dispatch_plan', {
+        p_cliente_id: clienteId,
+        p_fecha: fecha,
+        p_tipo: tipo,
+        p_bloques: payloadBloques,
+        p_nota_programacion: notaProgramacion || null,
+        p_publicar: publicar
+      });
+
+      if (error) throw error;
+
+      toast.success(
+        publicar
+          ? `Programación publicada al cliente (${data?.viajes_guardados || 0} móvil/es). Ya está visible en el Portal Cliente.`
+          : `Borrador guardado correctamente (${data?.viajes_guardados || 0} móvil/es).`,
+        publicar ? 'Publicado al Cliente' : 'Borrador Guardado'
+      );
+
+      await loadDayData();
+      if (refrescarDatos) {
+        await refrescarDatos();
+      }
+    } catch (err: any) {
+      console.error('Error guardando tablero diario:', err);
+      toast.error('Error al guardar: ' + (err?.message || err), 'Error de Guardado');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSavePasajeroQuick = async (pax: PasajeroCatalogo) => {
+    setSavingPaxId(pax.id);
+    try {
+      const { error } = await supabase
+        .from('pasajeros')
+        .update({
+          comuna: pax.comuna || null,
+          direccion_defecto: pax.direccion_defecto || null,
+          telefono: pax.telefono || null,
+          requiere_transporte: pax.requiere_transporte,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', pax.id);
+
+      if (error) throw error;
+      toast.success(`Datos de ${pax.nombre_completo} actualizados.`, 'Nómina');
+    } catch (err: any) {
+      toast.error('Error guardando pasajero: ' + (err?.message || err), 'Error');
+    } finally {
+      setSavingPaxId(null);
+    }
+  };
+
+  const filteredNomina = useMemo(() => {
+    const q = nominaSearch.trim().toLowerCase();
+    if (!q) return pasajerosCatalogo;
+    return pasajerosCatalogo.filter(
+      p =>
+        p.nombre_completo.toLowerCase().includes(q) ||
+        (p.rut || '').toLowerCase().includes(q) ||
+        (p.comuna || '').toLowerCase().includes(q) ||
+        (p.area || '').toLowerCase().includes(q)
+    );
+  }, [pasajerosCatalogo, nominaSearch]);
+
+  const activeConductores = conductores.filter(c => c.estadoWFM !== 'inactivo');
+  const activeVehiculos = vehiculos.filter(v => (v.estadoOperativo || v.estado) === 'operativo');
+
+  return (
+    <div className="space-y-5">
+      {/* Barra superior de control: Cliente + Fecha + Tipo + Importador */}
+      <div className="enterprise-card p-4 sm:p-5 space-y-4 bg-white dark:bg-[#161D27]">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 dark:border-[#212A38] pb-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                Programación Diaria — Recogidas y Zarpes
+              </h3>
+              {blocks.length > 0 && (
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                    publicadoCliente
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                  }`}
+                >
+                  {publicadoCliente ? '● Publicado al Cliente' : '● Borrador'}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Importa el rol Excel mensual del cliente, arma los móviles del día y publica el tablero de Recogidas o Zarpes.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowNominaDrawer(true)}
+              disabled={!clienteId}
+              className="px-3 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] bg-white dark:bg-[#0D1117] hover:bg-slate-50 dark:hover:bg-[#212A38] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <MapPin className="w-3.5 h-3.5 text-blue-500" />
+              <span>Nómina y Comunas</span>
+              {paxSinComunaCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                  {paxSinComunaCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!clienteId) {
+                  toast.warning('Selecciona primero un cliente corporativo.', 'Cliente Requerido');
+                  return;
+                }
+                setShowImporterModal(true);
+              }}
+              className="px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <UploadCloud className="w-4 h-4" />
+              <span>Subir Rol Excel Acciona</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Filtros de trabajo */}
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div className="md:col-span-4">
+            <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase block mb-1">
+              Cliente Corporativo
+            </label>
+            <select
+              value={clienteId}
+              onChange={e => setClienteId(e.target.value)}
+              className="enterprise-input w-full text-xs font-semibold"
+            >
+              {clientes.map(cl => (
+                <option key={cl.id} value={cl.id}>
+                  {cl.nombreCorporativo || cl.nombre_corporativo}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-4">
+            <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase block mb-1">
+              Fecha de Operación
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFecha(f => shiftIsoDate(f, -1))}
+                className="px-2 py-2 rounded border border-slate-300 dark:border-[#303B4E] text-xs font-bold hover:bg-slate-100 dark:hover:bg-[#212A38] cursor-pointer"
+                title="Día anterior"
+              >
+                ‹
+              </button>
+              <input
+                type="date"
+                value={fecha}
+                onChange={e => setFecha(e.target.value)}
+                className="enterprise-input flex-1 text-xs font-mono font-bold"
+              />
+              <button
+                type="button"
+                onClick={() => setFecha(f => shiftIsoDate(f, 1))}
+                className="px-2 py-2 rounded border border-slate-300 dark:border-[#303B4E] text-xs font-bold hover:bg-slate-100 dark:hover:bg-[#212A38] cursor-pointer"
+                title="Día siguiente"
+              >
+                ›
+              </button>
+            </div>
+          </div>
+
+          <div className="md:col-span-4">
+            <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase block mb-1">
+              Tipo de Mensaje / Tablero
+            </label>
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-[#0D1117] border border-slate-200 dark:border-[#212A38]">
+              <button
+                type="button"
+                onClick={() => setTipo('recogidas')}
+                className={`py-1.5 px-2.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                  tipo === 'recogidas'
+                    ? 'bg-[#132238] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                1. Recogidas (Ingresos)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTipo('zarpes')}
+                className={`py-1.5 px-2.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                  tipo === 'zarpes'
+                    ? 'bg-[#132238] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                2. Zarpes (Salidas)
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Barra de acciones secundarias */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-[#212A38]">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="inline-flex rounded-lg border border-slate-200 dark:border-[#303B4E] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setViewMode('editor')}
+                className={`px-3 py-1.5 font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                  viewMode === 'editor'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    : 'bg-white dark:bg-[#0D1117] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Editar Móviles</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('turnos')}
+                className={`px-3 py-1.5 font-semibold inline-flex items-center gap-1.5 cursor-pointer border-x border-slate-200 dark:border-[#303B4E] ${
+                  viewMode === 'turnos'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    : 'bg-white dark:bg-[#0D1117] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Turnos Cargados ({turnosDia.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('preview')}
+                className={`px-3 py-1.5 font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                  viewMode === 'preview'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                    : 'bg-white dark:bg-[#0D1117] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span>Vista Previa Cliente</span>
+              </button>
+            </div>
+
+            <span className="text-slate-500 dark:text-slate-400 font-medium">
+              Turnos del rol ese día: <strong className="font-mono text-slate-800 dark:text-white">{turnosDia.length}</strong>
+              {unassignedTurnos.length > 0 && (
+                <span className="ml-2 text-amber-600 dark:text-amber-400 font-semibold">
+                  ({unassignedTurnos.length} sin asignar)
+                </span>
+              )}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleSavePlan(false)}
+              disabled={saving || loading}
+              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] bg-white dark:bg-[#0D1117] hover:bg-slate-50 dark:hover:bg-[#212A38] text-slate-800 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>Guardar Borrador</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSavePlan(true)}
+              disabled={saving || loading}
+              className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              <span>Guardar y Publicar al Cliente</span>
+            </button>
+          </div>
+        </div>
+        {/* Pills de fechas con turnos cargados para saltar con 1 clic */}
+        {fechasCargadas.length > 0 && (
+          <div className="pt-2 border-t border-slate-100 dark:border-[#212A38] space-y-1.5">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Fechas con turnos cargados ({fechasCargadas.length} días):
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {fechasCargadas.map(item => {
+                const [, mm, dd] = item.fecha.split('-');
+                const isSelected = item.fecha === fecha;
+                return (
+                  <button
+                    key={item.fecha}
+                    type="button"
+                    onClick={() => setFecha(item.fecha)}
+                    className={`shrink-0 px-2.5 py-1 rounded-md text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-teal-600 text-white border-teal-600 shadow-xs'
+                        : 'bg-slate-50 dark:bg-[#0D1117] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-[#212A38] hover:border-teal-400'
+                    }`}
+                  >
+                    {dd}/{mm} <span className="opacity-75">({item.total})</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {loading ? (
+        <div className="enterprise-card p-12 text-center text-slate-500 flex flex-col items-center gap-2">
+          <Loader2 className="w-7 h-7 animate-spin text-teal-600" />
+          <span className="text-xs font-semibold">Cargando turnos y programación del día...</span>
+        </div>
+      ) : viewMode === 'turnos' ? (
+        <div className="enterprise-card bg-white dark:bg-[#161D27] overflow-hidden">
+          <div className="p-4 border-b border-slate-200 dark:border-[#212A38] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Turnos del Rol Cargados — {fecha.split('-').reverse().join('/')}
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Listado completo de colaboradores con turno activo este día importados desde Excel.
+              </p>
+            </div>
+            {turnosDia.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('editor');
+                  handleGenerateProposal();
+                }}
+                className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Generar Móviles desde estos Turnos</span>
+              </button>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-[#0D1117] text-slate-500 dark:text-slate-400 uppercase text-[10px] font-bold border-b border-slate-200 dark:border-[#212A38]">
+                <tr>
+                  <th className="py-2.5 px-3">Colaborador</th>
+                  <th className="py-2.5 px-3">Área</th>
+                  <th className="py-2.5 px-3 text-center">Ingreso</th>
+                  <th className="py-2.5 px-3 text-center">Salida</th>
+                  <th className="py-2.5 px-3">Sector / Comuna</th>
+                  <th className="py-2.5 px-3 text-center">Transporte</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-[#212A38]">
+                {turnosDia.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-400">
+                      No hay turnos cargados para esta fecha. Selecciona una fecha de la barra superior o sube el Excel.
+                    </td>
+                  </tr>
+                ) : (
+                  [...turnosDia]
+                    .sort((a, b) => a.hora_entrada.localeCompare(b.hora_entrada) || a.nombre.localeCompare(b.nombre))
+                    .map(t => (
+                      <tr key={t.turno_id} className="hover:bg-slate-50 dark:hover:bg-[#1C2533]">
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">{t.nombre}</td>
+                        <td className="py-2.5 px-3">
+                          <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#212A38] text-[10px] font-bold">
+                            {t.area || '-'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold text-teal-700 dark:text-teal-400">
+                          {t.hora_entrada}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-800 dark:text-slate-200">
+                          {t.hora_salida ? `${t.hora_salida}${t.salida_dia_siguiente ? '*' : ''}` : 'Por confirmar'}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
+                          {t.comuna || <span className="italic text-slate-400">Sin comuna</span>}
+                        </td>
+                        <td className="py-2.5 px-3 text-center">
+                          {t.requiere_transporte !== false ? (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">
+                              Sí
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                              Excluido
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : viewMode === 'preview' ? (
+        <DailyScheduleBoard
+          data={previewBoardData}
+          emptyMessage="Aún no hay móviles con pasajeros en el borrador. Cambia a 'Editar Móviles' para generar o agregar bloques."
+        />
+      ) : (
+        <div className="space-y-4">
+          {/* Subtítulo editable y generador desde rol */}
+          <div className="enterprise-card p-4 bg-white dark:bg-[#161D27] flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="flex-1">
+              <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase block mb-1">
+                Subtítulo / Nota del Encabezado (visible en tablero y correo)
+              </label>
+              <input
+                type="text"
+                value={notaProgramacion}
+                onChange={e => setNotaProgramacion(e.target.value)}
+                placeholder="Ej. Hora de salida según rol de turnos Noviembre"
+                className="enterprise-input w-full text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-end gap-2 shrink-0">
+              <div>
+                <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                  Máx. Pax / Móvil
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={45}
+                  value={maxPaxMovil}
+                  onChange={e => setMaxPaxMovil(Math.max(1, Number(e.target.value)))}
+                  className="enterprise-input w-20 text-xs font-mono font-bold text-center"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={handleGenerateProposal}
+                disabled={turnosDia.length === 0}
+                className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Generar desde Rol ({turnosDia.filter(t => t.requiere_transporte !== false).length})</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleAddBlock}
+                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] bg-white dark:bg-[#0D1117] hover:bg-slate-50 dark:hover:bg-[#212A38] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Bloque</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Estado vacío con guía directa */}
+          {blocks.length === 0 && (
+            <div className="enterprise-card p-10 text-center space-y-3 bg-white dark:bg-[#161D27]">
+              <Users className="w-10 h-10 text-slate-400 mx-auto" />
+              <h4 className="text-sm font-bold text-slate-800 dark:text-white">
+                {turnosDia.length > 0
+                  ? `Hay ${turnosDia.length} colaboradores programados en el rol para esta fecha`
+                  : 'No hay turnos cargados ni móviles creados para esta fecha'}
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg mx-auto">
+                {turnosDia.length > 0
+                  ? 'Presiona "Generar desde Rol" para agrupar automáticamente los ingresos/zarpes en móviles y luego ajustar horas o el orden de parada.'
+                  : 'Sube el Excel mensual de Acciona con el botón "Subir Rol Excel Acciona" o crea un bloque manual.'}
+              </p>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                {turnosDia.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleGenerateProposal}
+                    className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>Generar Propuesta Automática</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowImporterModal(true)}
+                    className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <UploadCloud className="w-4 h-4" />
+                    <span>Subir Rol Excel Acciona</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Lista de bloques editables */}
+          <div className="space-y-5">
+            {blocks.map(block => (
+              <div
+                key={block.id}
+                className="enterprise-card bg-white dark:bg-[#161D27] border-l-4 border-teal-600 p-4 sm:p-5 space-y-4"
+              >
+                {/* Header del Bloque */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-[#212A38] pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-xs font-extrabold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+                      {tipo === 'recogidas' ? 'Ingreso' : 'Zarpe'}
+                    </span>
+                    <input
+                      type="time"
+                      value={block.hora_bloque}
+                      onChange={e => handleUpdateBlockHora(block.id, e.target.value)}
+                      className="enterprise-input py-1 px-2 text-sm font-mono font-extrabold w-28"
+                    />
+                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                      {block.moviles.reduce((sum, m) => sum + m.pasajeros.length, 0)} pasajero(s) en {block.moviles.length} móvil(es)
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleAddMovil(block.id)}
+                      className="px-2.5 py-1.5 rounded-md bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar Móvil</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBlock(block.id)}
+                      className="p-1.5 rounded text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                      title="Eliminar bloque"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Móviles dentro del bloque */}
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                  {block.moviles.map((movil, mIdx) => (
+                    <div
+                      key={movil.viaje_id || `${block.id}-m-${mIdx}`}
+                      className="rounded-xl border border-slate-200 dark:border-[#2E3C51] bg-slate-50/70 dark:bg-[#0D1117] p-3.5 space-y-3"
+                    >
+                      {/* Encabezado del Móvil */}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={movil.etiqueta_movil}
+                            onChange={e => handleUpdateMovil(block.id, mIdx, { etiqueta_movil: e.target.value })}
+                            className="enterprise-input py-1 px-2 text-xs font-bold text-teal-700 dark:text-teal-400 w-28"
+                          />
+                          {tipo === 'recogidas' ? (
+                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-semibold">
+                              <span>Llegada:</span>
+                              <input
+                                type="time"
+                                value={movil.hora_llegada_estimada || ''}
+                                onChange={e =>
+                                  handleUpdateMovil(block.id, mIdx, { hora_llegada_estimada: e.target.value })
+                                }
+                                className="enterprise-input py-0.5 px-1.5 text-xs font-mono font-bold w-24"
+                              />
+                            </label>
+                          ) : (
+                            <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-semibold">
+                              <span>Zarpe:</span>
+                              <input
+                                type="time"
+                                value={movil.hora_zarpe || block.hora_bloque}
+                                onChange={e => handleUpdateMovil(block.id, mIdx, { hora_zarpe: e.target.value })}
+                                className="enterprise-input py-0.5 px-1.5 text-xs font-mono font-bold w-24"
+                              />
+                            </label>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {tipo === 'recogidas' && movil.pasajeros.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleSuggestTimesForMovil(block.id, mIdx)}
+                              className="px-2 py-1 rounded border border-teal-300 dark:border-teal-800 bg-teal-50 dark:bg-teal-950/40 text-teal-700 dark:text-teal-300 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              title="Autocalcular horas de recogida hacia atrás"
+                            >
+                              <Clock className="w-3 h-3" />
+                              <span>Sugerir hrs</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMovil(block.id, mIdx)}
+                            className="p-1 rounded text-slate-400 hover:text-red-500 cursor-pointer"
+                            title="Quitar móvil"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Conductor y Vehículo opcionales */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <select
+                          value={movil.conductor_id || ''}
+                          onChange={e => handleUpdateMovil(block.id, mIdx, { conductor_id: e.target.value || null })}
+                          className="enterprise-input py-1 text-[11px]"
+                        >
+                          <option value="">Conductor (opcional)</option>
+                          {activeConductores.map(c => (
+                            <option key={c.id} value={c.id}>
+                              {c.nombreCompleto}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={movil.vehiculo_id || ''}
+                          onChange={e => handleUpdateMovil(block.id, mIdx, { vehiculo_id: e.target.value || null })}
+                          className="enterprise-input py-1 text-[11px]"
+                        >
+                          <option value="">Vehículo (opcional)</option>
+                          {activeVehiculos.map(v => (
+                            <option key={v.id} value={v.id}>
+                              {v.patente || v.placa} ({v.capacidad || v.capacidadPasajeros} pax)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Tabla editable de pasajeros */}
+                      <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-[#212A38] bg-white dark:bg-[#161D27]">
+                        <table className="w-full text-left text-[11px]">
+                          <thead className="bg-[#132238] text-white uppercase text-[10px]">
+                            <tr>
+                              <th className="py-1.5 px-2 w-12 text-center">N°</th>
+                              <th className="py-1.5 px-2">Pasajero</th>
+                              {tipo === 'recogidas' ? (
+                                <>
+                                  <th className="py-1.5 px-2 w-24 text-center">Recogida</th>
+                                  <th className="py-1.5 px-2 w-32 text-center">Salida</th>
+                                </>
+                              ) : (
+                                <th className="py-1.5 px-2 w-36">Sector / Comuna</th>
+                              )}
+                              <th className="py-1.5 px-2 w-16 text-right">Mover</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 dark:divide-[#212A38]">
+                            {movil.pasajeros.length === 0 ? (
+                              <tr>
+                                <td colSpan={5} className="py-4 text-center text-slate-400">
+                                  Sin pasajeros en este móvil. Agrega uno abajo.
+                                </td>
+                              </tr>
+                            ) : (
+                              movil.pasajeros.map((pax, pIdx) => (
+                                <tr key={`${pax.pasajero_id}-${pIdx}`}>
+                                  <td className="py-1.5 px-1.5 text-center">
+                                    <div className="flex items-center justify-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleMovePassengerOrder(block.id, mIdx, pIdx, -1)}
+                                        disabled={pIdx === 0}
+                                        className="p-0.5 text-slate-400 hover:text-slate-700 disabled:opacity-25 cursor-pointer"
+                                      >
+                                        <ArrowUp className="w-3 h-3" />
+                                      </button>
+                                      <span className="font-mono font-bold w-4">{pIdx + 1}</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleMovePassengerOrder(block.id, mIdx, pIdx, 1)}
+                                        disabled={pIdx === movil.pasajeros.length - 1}
+                                        className="p-0.5 text-slate-400 hover:text-slate-700 disabled:opacity-25 cursor-pointer"
+                                      >
+                                        <ArrowDown className="w-3 h-3" />
+                                      </button>
+                                    </div>
+                                  </td>
+
+                                  <td className="py-1.5 px-2">
+                                    <div className="font-semibold text-slate-800 dark:text-gray-100 leading-tight">
+                                      {pax.nombre}
+                                    </div>
+                                    {(pax.comuna || pax.direccion) && (
+                                      <div className="text-[10px] text-slate-400 truncate max-w-[190px]" title={pax.direccion || pax.comuna || ''}>
+                                        {[pax.comuna, pax.direccion].filter(Boolean).join(' · ')}
+                                      </div>
+                                    )}
+                                  </td>
+
+                                  {tipo === 'recogidas' ? (
+                                    <>
+                                      <td className="py-1.5 px-1.5 text-center">
+                                        <input
+                                          type="time"
+                                          value={pax.hora_recogida || ''}
+                                          onChange={e =>
+                                            handleUpdatePassenger(block.id, mIdx, pIdx, {
+                                              hora_recogida: e.target.value || null
+                                            })
+                                          }
+                                          className="enterprise-input py-0.5 px-1 text-[11px] font-mono font-bold w-22"
+                                        />
+                                      </td>
+                                      <td className="py-1.5 px-1.5">
+                                        <div className="flex flex-col items-center gap-1">
+                                          <input
+                                            type="time"
+                                            value={pax.hora_salida || ''}
+                                            onChange={e =>
+                                              handleUpdatePassenger(block.id, mIdx, pIdx, {
+                                                hora_salida: e.target.value || null
+                                              })
+                                            }
+                                            className="enterprise-input py-0.5 px-1 text-[11px] font-mono font-bold w-22"
+                                          />
+                                          <div className="flex items-center gap-2 text-[9px] text-slate-500">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleUpdatePassenger(block.id, mIdx, pIdx, {
+                                                  hora_salida: null,
+                                                  salida_dia_siguiente: false
+                                                })
+                                              }
+                                              className={`underline cursor-pointer ${
+                                                !pax.hora_salida ? 'text-amber-600 font-bold' : ''
+                                              }`}
+                                            >
+                                              Por conf.
+                                            </button>
+                                            <label className="inline-flex items-center gap-0.5 cursor-pointer">
+                                              <input
+                                                type="checkbox"
+                                                checked={Boolean(pax.salida_dia_siguiente)}
+                                                onChange={e =>
+                                                  handleUpdatePassenger(block.id, mIdx, pIdx, {
+                                                    salida_dia_siguiente: e.target.checked
+                                                  })
+                                                }
+                                              />
+                                              <span>*Día+1</span>
+                                            </label>
+                                          </div>
+                                        </div>
+                                      </td>
+                                    </>
+                                  ) : (
+                                    <td className="py-1.5 px-2">
+                                      <input
+                                        type="text"
+                                        value={pax.comuna || ''}
+                                        onChange={e =>
+                                          handleUpdatePassenger(block.id, mIdx, pIdx, { comuna: e.target.value })
+                                        }
+                                        placeholder="Ej. Talcahuano"
+                                        className="enterprise-input py-0.5 px-2 text-[11px] w-full"
+                                      />
+                                    </td>
+                                  )}
+
+                                  <td className="py-1.5 px-1.5 text-right">
+                                    <div className="flex items-center justify-end gap-1">
+                                      {block.moviles.length > 1 && (
+                                        <select
+                                          value={mIdx}
+                                          onChange={e =>
+                                            handleTransferPassengerMovil(
+                                              block.id,
+                                              mIdx,
+                                              pIdx,
+                                              Number(e.target.value)
+                                            )
+                                          }
+                                          className="enterprise-input py-0.5 px-1 text-[10px] w-14"
+                                          title="Cambiar de móvil"
+                                        >
+                                          {block.moviles.map((optM, optIdx) => (
+                                            <option key={optIdx} value={optIdx}>
+                                              {optM.etiqueta_movil.replace('Móvil ', 'M')}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemovePassenger(block.id, mIdx, pIdx)}
+                                        className="p-0.5 text-slate-400 hover:text-red-500 cursor-pointer"
+                                        title="Quitar pasajero"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      {/* Agregar pasajero al móvil */}
+                      <div className="pt-1">
+                        <select
+                          value=""
+                          onChange={e => handleAddPassengerToMovil(block.id, mIdx, e.target.value)}
+                          className="enterprise-input w-full py-1.5 text-[11px]"
+                        >
+                          <option value="">+ Agregar pasajero a {movil.etiqueta_movil}...</option>
+                          {unassignedTurnos.length > 0 && (
+                            <optgroup label="Turnos del día sin asignar">
+                              {unassignedTurnos.map(t => (
+                                <option key={`u-${t.pasajero_id}`} value={t.pasajero_id}>
+                                  {t.nombre} ({t.hora_entrada} - {t.hora_salida || 'Por conf.'}) {t.comuna ? `· ${t.comuna}` : ''}
+                                </option>
+                              ))}
+                            </optgroup>
+                          )}
+                          <optgroup label="Toda la nómina del cliente (extras / excepciones)">
+                            {pasajerosCatalogo
+                              .filter(p => !assignedPassengerIds.has(p.id))
+                              .map(p => (
+                                <option key={`all-${p.id}`} value={p.id}>
+                                  {p.nombre_completo} {p.area ? `[${p.area}]` : ''} {p.comuna ? `· ${p.comuna}` : ''}
+                                </option>
+                              ))}
+                          </optgroup>
+                        </select>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Modal Importador Excel Acciona */}
+      {showImporterModal && clienteId && (
+        <AccionaRosterImporterModal
+          clienteId={clienteId}
+          clienteNombre={activeClienteNombre}
+          onClose={() => setShowImporterModal(false)}
+          onImported={res => {
+            setShowImporterModal(false);
+            toast.success(
+              `Rol importado: ${res.turnos_creados} turnos nuevos, ${res.turnos_actualizados} actualizados, ${res.turnos_cancelados} pasados a libre.`,
+              'Rol Acciona Cargado'
+            );
+            if (res.fechaInicio && res.fechaInicio !== fecha) {
+              setFecha(res.fechaInicio);
+            } else {
+              loadDayData();
+            }
+          }}
+        />
+      )}
+
+      {/* Drawer rápido: Completar Comunas / Direcciones / Transporte de la Nómina */}
+      {showNominaDrawer && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex justify-end">
+          <div className="w-full max-w-2xl bg-white dark:bg-[#161D27] h-full shadow-2xl flex flex-col border-l border-slate-200 dark:border-[#212A38]">
+            <div className="p-4 border-b border-slate-200 dark:border-[#212A38] bg-[#132238] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">Nómina, Comunas y Transporte — {activeClienteNombre}</h3>
+                <p className="text-[11px] text-slate-300">
+                  La comuna se muestra en el correo de Zarpes; la dirección solo la ven Operaciones y el Conductor.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNominaDrawer(false);
+                  loadDayData();
+                }}
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 border-b border-slate-200 dark:border-[#212A38] bg-slate-50 dark:bg-[#0D1117]">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={nominaSearch}
+                  onChange={e => setNominaSearch(e.target.value)}
+                  placeholder="Buscar colaborador por nombre, RUT, área o comuna..."
+                  className="enterprise-input w-full pl-9 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs">
+              {filteredNomina.map(pax => (
+                <div
+                  key={pax.id}
+                  className="p-3 rounded-lg border border-slate-200 dark:border-[#212A38] bg-slate-50/50 dark:bg-[#0D1117] space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold text-slate-900 dark:text-white">{pax.nombre_completo}</span>
+                      <span className="ml-2 text-[10px] font-mono text-slate-500">{pax.rut}</span>
+                      {pax.area && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-slate-200 dark:bg-[#212A38] text-[10px] font-bold">
+                          {pax.area}
+                        </span>
+                      )}
+                      {pax.fuera_radio && (
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                          FUERA RADIO
+                        </span>
+                      )}
+                    </div>
+
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pax.requiere_transporte}
+                        onChange={e =>
+                          setPasajerosCatalogo(prev =>
+                            prev.map(item =>
+                              item.id === pax.id ? { ...item, requiere_transporte: e.target.checked } : item
+                            )
+                          )
+                        }
+                      />
+                      <span>Usa transporte</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      value={pax.comuna || ''}
+                      onChange={e =>
+                        setPasajerosCatalogo(prev =>
+                          prev.map(item => (item.id === pax.id ? { ...item, comuna: e.target.value } : item))
+                        )
+                      }
+                      placeholder="Sector / Comuna (ej. Talcahuano)"
+                      className="enterprise-input sm:col-span-4 py-1 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={pax.direccion_defecto || ''}
+                      onChange={e =>
+                        setPasajerosCatalogo(prev =>
+                          prev.map(item =>
+                            item.id === pax.id ? { ...item, direccion_defecto: e.target.value } : item
+                          )
+                        )
+                      }
+                      placeholder="Dirección de recogida (privada)"
+                      className="enterprise-input sm:col-span-6 py-1 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSavePasajeroQuick(pax)}
+                      disabled={savingPaxId === pax.id}
+                      className="sm:col-span-2 py-1.5 px-2 rounded bg-teal-600 hover:bg-teal-700 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      {savingPaxId === pax.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="w-3 h-3" />
+                      )}
+                      <span>Guardar</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

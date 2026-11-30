@@ -2,9 +2,12 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import type { ViajeOperativa, ConductorWFM, FuncionarioB2B, DemandaTurnoB2B } from '../../types';
-import { MapPin, Download, UploadCloud, Search, Eye, X, Plus, Home, Users, Calendar, BarChart3, FileSpreadsheet, Headphones, Phone, Mail, ShieldCheck, Truck, User, Building2 } from 'lucide-react';
+import { MapPin, Download, UploadCloud, Search, Eye, X, Plus, Home, Users, Calendar, BarChart3, FileSpreadsheet, Headphones, Phone, Mail, ShieldCheck, Truck, User, Building2, Loader2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { supabase } from '../../lib/supabase';
+import { DailyScheduleBoard } from '../common/DailyScheduleBoard';
+import { AccionaRosterImporterModal } from '../common/AccionaRosterImporterModal';
+import type { BoardType, DailyScheduleBoardData } from '../../lib/scheduleBoardUtils';
 
 const SUGGERENCIAS_MAPS_BIOBIO = [
   'Aeropuerto Carriel Sur, Talcahuano',
@@ -62,7 +65,44 @@ export const ClientPortalB2B: React.FC = () => {
   }, [activeClient?.id]);
 
   // Las 8 Vistas Habilitadas
-  const [currentView, setCurrentView] = useState<'inicio' | 'funcionarios' | 'horarios' | 'reserva' | 'servicios' | 'kpis' | 'reportes' | 'soporte'>('inicio');
+  const [currentView, setCurrentView] = useState<'programacion' | 'inicio' | 'funcionarios' | 'horarios' | 'reserva' | 'servicios' | 'kpis' | 'reportes' | 'soporte'>('programacion');
+
+  // Estado del Tablero Diario (Recogidas / Zarpes publicados por Neira Transportes)
+  const [boardFecha, setBoardFecha] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
+  const [boardTipo, setBoardTipo] = useState<BoardType>('recogidas');
+  const [boardData, setBoardData] = useState<DailyScheduleBoardData | null>(null);
+  const [boardLoading, setBoardLoading] = useState<boolean>(false);
+  const [showAccionaImporter, setShowAccionaImporter] = useState<boolean>(false);
+
+  const fetchPublishedBoard = React.useCallback(async () => {
+    if (!activeClient?.id) return;
+    setBoardLoading(true);
+    try {
+      const { data, error } = await supabase.rpc('get_daily_schedule_board', {
+        p_cliente_id: activeClient.id,
+        p_fecha: boardFecha,
+        p_tipo: boardTipo
+      });
+      if (!error && data) {
+        setBoardData(data as DailyScheduleBoardData);
+      } else {
+        setBoardData(null);
+      }
+    } catch {
+      setBoardData(null);
+    } finally {
+      setBoardLoading(false);
+    }
+  }, [activeClient?.id, boardFecha, boardTipo]);
+
+  React.useEffect(() => {
+    if (currentView === 'programacion') {
+      fetchPublishedBoard();
+    }
+  }, [currentView, fetchPublishedBoard]);
 
   // Estado Nómina Funcionarios
   const [funcionarios, setFuncionarios] = useState<any[]>([]);
@@ -409,6 +449,7 @@ export const ClientPortalB2B: React.FC = () => {
 
 
   const navItems = [
+    { id: 'programacion', label: 'Programación del Día', icon: Calendar, color: 'text-teal-500' },
     { id: 'inicio', label: 'Inicio', icon: Home, color: 'text-blue-500' },
     { id: 'funcionarios', label: `Colaboradores (${funcionarios.length})`, icon: Users, color: 'text-emerald-500' },
     { id: 'horarios', label: 'Turnos y Horarios', icon: Calendar, color: 'text-amber-500' },
@@ -493,6 +534,99 @@ export const ClientPortalB2B: React.FC = () => {
           );
         })}
       </div>
+
+      {/* VISTA 0: PROGRAMACIÓN DEL DÍA (RECOGIDAS Y ZARPES PUBLICADOS) */}
+      {currentView === 'programacion' && (
+        <div className="space-y-4">
+          <div className="enterprise-card p-4 bg-white dark:bg-[#161D27] border border-slate-200 dark:border-[#212A38] flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex rounded-lg bg-slate-100 dark:bg-[#0D1117] p-1 border border-slate-200 dark:border-[#212A38]">
+                <button
+                  type="button"
+                  onClick={() => setBoardTipo('recogidas')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                    boardTipo === 'recogidas'
+                      ? 'bg-[#132238] text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Recogidas (Ingresos)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBoardTipo('zarpes')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition-all cursor-pointer ${
+                    boardTipo === 'zarpes'
+                      ? 'bg-[#132238] text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Zarpes (Salidas)
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">Fecha:</span>
+                <input
+                  type="date"
+                  value={boardFecha}
+                  onChange={e => setBoardFecha(e.target.value)}
+                  className="enterprise-input py-1.5 text-xs font-mono font-bold"
+                />
+              </div>
+            </div>
+
+            {Boolean(activeClient?.permiteCargaRolB2b ?? activeClient?.permite_carga_rol_b2b) && (
+              <button
+                type="button"
+                onClick={() => setShowAccionaImporter(true)}
+                className="px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <UploadCloud className="w-4 h-4" />
+                <span>Subir Rol Excel</span>
+              </button>
+            )}
+          </div>
+
+          {boardLoading ? (
+            <div className="enterprise-card p-12 text-center text-slate-500 flex flex-col items-center gap-2">
+              <Loader2 className="w-7 h-7 animate-spin text-teal-600" />
+              <span className="text-xs font-semibold">Cargando programación publicada...</span>
+            </div>
+          ) : (
+            <DailyScheduleBoard
+              data={
+                boardData || {
+                  cliente_id: activeClient?.id || '',
+                  cliente_nombre: activeClient?.nombreCorporativo || '',
+                  emails_notificacion: [],
+                  sede_nombre: 'Aeropuerto',
+                  fecha: boardFecha,
+                  tipo: boardTipo,
+                  publicado_cliente: false,
+                  viajes: []
+                }
+              }
+            />
+          )}
+
+          {showAccionaImporter && activeClient?.id && (
+            <AccionaRosterImporterModal
+              clienteId={activeClient.id}
+              clienteNombre={activeClient.nombreCorporativo || 'Empresa'}
+              onClose={() => setShowAccionaImporter(false)}
+              onImported={res => {
+                setShowAccionaImporter(false);
+                setActionMsg(
+                  `✓ Rol importado correctamente (${res.turnos_creados} turnos nuevos, ${res.turnos_actualizados} actualizados). Neira Transportes coordinará los móviles.`
+                );
+                setTimeout(() => setActionMsg(null), 6500);
+                fetchPublishedBoard();
+              }}
+            />
+          )}
+        </div>
+      )}
 
       {/* VISTA 1: INICIO (DASHBOARD) */}
       {currentView === 'inicio' && (

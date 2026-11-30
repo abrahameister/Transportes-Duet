@@ -13,10 +13,13 @@ export const ClientesTarifacionView: React.FC = () => {
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [invitingId, setInvitingId] = useState<string | null>(null);
 
-  // States para edición rápida de tarifas de cliente seleccionado ($ CLP)
+  // States para edición rápida de tarifas y configuración de programación del cliente ($ CLP)
   const [tarifaKm, setTarifaKm] = useState<number>(0);
   const [tarifaMinima, setTarifaMinima] = useState<number>(0);
   const [rutasFijas, setRutasFijas] = useState<{ nombre: string; precio: number }[]>([]);
+  const [emailsNotificacion, setEmailsNotificacion] = useState<string[]>([]);
+  const [nuevoEmailNotif, setNuevoEmailNotif] = useState<string>('');
+  const [permiteCargaRolB2b, setPermiteCargaRolB2b] = useState<boolean>(false);
 
   const clientesTenant = clientes;
 
@@ -52,6 +55,26 @@ export const ClientesTarifacionView: React.FC = () => {
     setTarifaKm(cl.tarifario.tarifaPorKm);
     setTarifaMinima(cl.tarifario.tarifaMinima);
     setRutasFijas(cl.tarifario.rutasFijas.map(rf => ({ nombre: rf.nombre, precio: rf.precioClp })));
+    const existingEmails: string[] = Array.isArray(cl.emailsNotificacion)
+      ? cl.emailsNotificacion
+      : Array.isArray(cl.emails_notificacion)
+        ? cl.emails_notificacion
+        : [];
+    setEmailsNotificacion(existingEmails);
+    setNuevoEmailNotif('');
+    setPermiteCargaRolB2b(Boolean(cl.permiteCargaRolB2b ?? cl.permite_carga_rol_b2b));
+  };
+
+  const handleAddEmailNotif = () => {
+    const clean = nuevoEmailNotif.trim().toLowerCase();
+    if (!clean || !clean.includes('@')) {
+      toast.warning('Ingresa un correo electrónico válido.', 'Correo Inválido');
+      return;
+    }
+    if (!emailsNotificacion.includes(clean)) {
+      setEmailsNotificacion(prev => [...prev, clean]);
+    }
+    setNuevoEmailNotif('');
   };
 
   const handleSaveTarifas = () => {
@@ -67,8 +90,14 @@ export const ClientesTarifacionView: React.FC = () => {
       }))
     };
 
-    actualizarCliente(selectedClienteForTariffs.id, { tarifario: updatedTarifario });
-    setActionMsg(`Tarifas de "${selectedClienteForTariffs.nombreCorporativo}" actualizadas.`);
+    actualizarCliente(selectedClienteForTariffs.id, {
+      tarifario: updatedTarifario,
+      emailsNotificacion,
+      emails_notificacion: emailsNotificacion,
+      permiteCargaRolB2b,
+      permite_carga_rol_b2b: permiteCargaRolB2b
+    });
+    setActionMsg(`Configuración y tarifas de "${selectedClienteForTariffs.nombreCorporativo}" actualizadas.`);
     setSelectedClienteForTariffs(null);
     setTimeout(() => setActionMsg(null), 4000);
   };
@@ -313,6 +342,79 @@ export const ClientesTarifacionView: React.FC = () => {
                     <span className="text-[11px] text-slate-400 block mt-1">Monto mínimo por servicio.</span>
                   </div>
                 </div>
+              </div>
+
+              <div className="space-y-4 pt-3 border-t border-slate-200 dark:border-[#212A38]">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
+                  Correos de Programación (Recogidas & Zarpes)
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Correos corporativos del cliente que recibirán los tableros diarios de Recogidas y Zarpes vía Resend.
+                </p>
+
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    value={nuevoEmailNotif}
+                    onChange={e => setNuevoEmailNotif(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddEmailNotif();
+                      }
+                    }}
+                    placeholder="operaciones@acciona.cl"
+                    className="enterprise-input flex-1 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddEmailNotif}
+                    className="px-3 py-1.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Agregar
+                  </button>
+                </div>
+
+                {emailsNotificacion.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {emailsNotificacion.map(em => (
+                      <span
+                        key={em}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300 text-xs font-medium"
+                      >
+                        <span>{em}</span>
+                        <button
+                          type="button"
+                          onClick={() => setEmailsNotificacion(prev => prev.filter(item => item !== em))}
+                          className="text-teal-600 hover:text-red-500 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] italic text-slate-400">
+                    Sin correos adicionales configurados (se usará el correo de contacto principal si aplica).
+                  </p>
+                )}
+
+                <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 dark:border-[#212A38] bg-slate-50 dark:bg-[#0D1117] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={permiteCargaRolB2b}
+                    onChange={e => setPermiteCargaRolB2b(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <div className="text-xs">
+                    <div className="font-bold text-slate-900 dark:text-white">
+                      Permitir que el cliente cargue su propio Rol Excel
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Desactívalo mientras Neira Transportes cargue la planilla; actívalo cuando traspasen la carga al cliente.
+                    </div>
+                  </div>
+                </label>
               </div>
 
               <div className="space-y-3 pt-2">

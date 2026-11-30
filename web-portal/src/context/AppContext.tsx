@@ -252,6 +252,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           contactoEmail: cl.contacto_email,
           contactoTelefono: cl.contacto_telefono,
           invitacionEnviada: cl.invitacion_enviada,
+          emailsNotificacion: Array.isArray((cl as any).emails_notificacion) ? (cl as any).emails_notificacion : [],
+          emails_notificacion: Array.isArray((cl as any).emails_notificacion) ? (cl as any).emails_notificacion : [],
+          permiteCargaRolB2b: Boolean((cl as any).permite_carga_rol_b2b),
+          permite_carga_rol_b2b: Boolean((cl as any).permite_carga_rol_b2b),
+          configProgramacion: (cl as any).config_programacion || {},
           tarifario: {
             tarifaPorKm: Number(cl.tarifa_por_km || 1500),
             tarifaMinima: Number(cl.tarifa_minima || 8000),
@@ -951,6 +956,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (uiUpdates.contactoTelefono !== undefined) dbUpdates.contacto_telefono = uiUpdates.contactoTelefono;
     if (uiUpdates.invitacion_enviada !== undefined) dbUpdates.invitacion_enviada = uiUpdates.invitacion_enviada;
     if (uiUpdates.invitacionEnviada !== undefined) dbUpdates.invitacion_enviada = uiUpdates.invitacionEnviada;
+    if (uiUpdates.emails_notificacion !== undefined) dbUpdates.emails_notificacion = uiUpdates.emails_notificacion;
+    if (uiUpdates.emailsNotificacion !== undefined) dbUpdates.emails_notificacion = uiUpdates.emailsNotificacion;
+    if (uiUpdates.permite_carga_rol_b2b !== undefined) dbUpdates.permite_carga_rol_b2b = uiUpdates.permite_carga_rol_b2b;
+    if (uiUpdates.permiteCargaRolB2b !== undefined) dbUpdates.permite_carga_rol_b2b = uiUpdates.permiteCargaRolB2b;
+    if (uiUpdates.config_programacion !== undefined) dbUpdates.config_programacion = uiUpdates.config_programacion;
+    if (uiUpdates.configProgramacion !== undefined) dbUpdates.config_programacion = uiUpdates.configProgramacion;
 
     if (uiUpdates.tarifario) {
       if (uiUpdates.tarifario.tarifaPorKm !== undefined) dbUpdates.tarifa_por_km = Number(uiUpdates.tarifario.tarifaPorKm);

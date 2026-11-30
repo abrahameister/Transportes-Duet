@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { useToast } from '../ui/Toast';
 import { supabase } from '../../lib/supabase';
 import { RoutePlanner, NominatimGeocoder } from '../../lib/routePlanner';
+import { ProgramacionDiariaAccionaView } from './ProgramacionDiariaAccionaView';
 import { UploadCloud, PlusCircle, Calendar, CheckCircle, ArrowRight, MapPin, Download, FileText, Sparkles, Users } from 'lucide-react';
 import * as XLSX from 'xlsx';
 
@@ -33,7 +34,7 @@ export const ProgramacionServiciosView: React.FC = () => {
   const [clienteB2bId, setClienteB2bId] = useState<string>(clientes[0]?.id || '');
   const activeClientObj = clientes.find(c => c.id === activeClienteB2BId) || clientes[0];
   const currentDateTime = new Date().toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' hrs';
-  const [subMode, setSubMode] = useState<'manual' | 'turnos_b2b'>('manual');
+  const [subMode, setSubMode] = useState<'tablero_diario' | 'manual' | 'turnos_b2b'>('tablero_diario');
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
   const [rutasPropuestas, setRutasPropuestas] = useState<any[]>([]);
   const [isPlanning, setIsPlanning] = useState(false);
@@ -194,7 +195,27 @@ export const ProgramacionServiciosView: React.FC = () => {
       )}
 
       {/* Selectores de Modalidad de Carga */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <button
+          onClick={() => setSubMode('tablero_diario')}
+          className={`p-4 rounded-lg text-left border transition-all flex items-center justify-between cursor-pointer ${
+            subMode === 'tablero_diario'
+              ? 'bg-teal-700 text-white border-teal-700 shadow-md'
+              : 'bg-white dark:bg-[#161D27] text-slate-700 dark:text-gray-300 border-slate-200 dark:border-[#212A38] hover:border-teal-400'
+          }`}
+        >
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wider mb-0.5 flex items-center">
+              <Calendar className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+              Recogidas y Zarpes
+            </div>
+            <div className={`text-[11px] ${subMode === 'tablero_diario' ? 'text-teal-100' : 'text-slate-500 dark:text-slate-400'}`}>
+              Rol Acciona, móviles y tablero cliente
+            </div>
+          </div>
+          <ArrowRight className={`w-4 h-4 ${subMode === 'tablero_diario' ? 'text-white' : 'text-slate-400'}`} />
+        </button>
+
         <button
           onClick={() => setSubMode('manual')}
           className={`p-4 rounded-lg text-left border transition-all flex items-center justify-between cursor-pointer ${
@@ -208,7 +229,7 @@ export const ProgramacionServiciosView: React.FC = () => {
               <PlusCircle className="w-3.5 h-3.5 mr-1.5 text-blue-500 shrink-0" />
               Nuevo Viaje
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Crear un viaje directamente</div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Crear un viaje puntual</div>
           </div>
           <ArrowRight className="w-4 h-4 text-slate-400" />
         </button>
@@ -224,13 +245,18 @@ export const ProgramacionServiciosView: React.FC = () => {
           <div>
             <div className="text-xs font-bold uppercase tracking-wider mb-0.5 flex items-center">
               <Users className="w-3.5 h-3.5 mr-1.5 text-blue-500 shrink-0" />
-              Cargar Turnos
+              Planificador General
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Importar o planificar turnos masivos</div>
+            <div className={`text-[11px] ${subMode === 'turnos_b2b' ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'}`}>
+              Importador estándar y propuestas
+            </div>
           </div>
           <ArrowRight className="w-4 h-4 text-slate-400" />
         </button>
       </div>
+
+      {/* CONTENIDO PRINCIPAL: TABLERO DIARIO RECOGIDAS & ZARPES */}
+      {subMode === 'tablero_diario' && <ProgramacionDiariaAccionaView />}
 
       {/* CONTENIDO 1: CARGA MANUAL */}
       {subMode === 'manual' && (

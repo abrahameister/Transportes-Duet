@@ -1,0 +1,310 @@
+import React, { useMemo, useRef } from 'react';
+import { Plane, AlertTriangle, Printer, Calendar } from 'lucide-react';
+import {
+  buildComputedScheduleBoard,
+  type DailyScheduleBoardData
+} from '../../lib/scheduleBoardUtils';
+
+interface DailyScheduleBoardProps {
+  data: DailyScheduleBoardData;
+  brandName?: string;
+  showPrintButton?: boolean;
+  emptyMessage?: string;
+}
+
+export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
+  data,
+  brandName = 'Neira Transportes',
+  showPrintButton = true,
+  emptyMessage
+}) => {
+  const printRef = useRef<HTMLDivElement>(null);
+
+  const computed = useMemo(() => buildComputedScheduleBoard(data), [data]);
+
+  const handlePrint = () => {
+    if (!printRef.current) return;
+    const printWindow = window.open('', '_blank', 'width=1120,height=820');
+    if (!printWindow) {
+      window.print();
+      return;
+    }
+
+    const styles = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]'))
+      .map(el => el.outerHTML)
+      .join('\n');
+
+    printWindow.document.write(`
+      <!doctype html>
+      <html lang="es">
+        <head>
+          <meta charset="utf-8" />
+          <title>${computed.titulo} — ${computed.fecha_formateada}</title>
+          ${styles}
+          <style>
+            @page { size: landscape; margin: 10mm; }
+            body {
+              background: #F4F6F9 !important;
+              color: #0F172A !important;
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+              font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+              margin: 0;
+              padding: 16px;
+            }
+            .no-print { display: none !important; }
+          </style>
+        </head>
+        <body>
+          ${printRef.current.outerHTML}
+          <script>
+            window.onload = function() {
+              setTimeout(function() { window.print(); }, 250);
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
+
+  if (computed.bloques.length === 0) {
+    return (
+      <div className="bg-white dark:bg-[#161D27] border border-slate-200 dark:border-[#212A38] rounded-xl p-10 text-center space-y-2">
+        <Calendar className="w-10 h-10 text-slate-400 mx-auto opacity-70" />
+        <h4 className="text-sm font-bold text-slate-800 dark:text-white">
+          Sin programación de {data.tipo === 'recogidas' ? 'Recogidas' : 'Zarpes'} para {computed.fecha_formateada}
+        </h4>
+        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+          {emptyMessage ||
+            'Aún no se ha publicado la programación para esta fecha. Seleccione otro día o consulte con la central de operaciones.'}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {showPrintButton && (
+        <div className="flex justify-end no-print">
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] bg-white dark:bg-[#161D27] hover:bg-slate-50 dark:hover:bg-[#212A38] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+            <span>Imprimir / Guardar PDF</span>
+          </button>
+        </div>
+      )}
+
+      {/* CONTENEDOR FIEL AL DISEÑO SOLICITADO (SIEMPRE FONDO CLARO PARA MÁXIMA LEGIBILIDAD E IMPRESIÓN) */}
+      <div
+        ref={printRef}
+        className="bg-[#F4F6F9] text-[#0F172A] rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-5 font-sans"
+      >
+        {/* Cabecera superior con línea verde-petróleo */}
+        <div className="border-b-2 border-[#0D9488] pb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <h2 className="text-lg sm:text-[22px] font-extrabold tracking-tight text-[#111827] leading-tight uppercase">
+              {computed.titulo}
+            </h2>
+            <p className="text-xs sm:text-[13px] text-[#4B5563] mt-1 font-medium">
+              {computed.subtitulo}
+            </p>
+          </div>
+          <div className="text-left sm:text-right shrink-0">
+            <div className="text-sm font-extrabold text-[#111827] tracking-tight">
+              {brandName}
+            </div>
+            {data.cliente_nombre && (
+              <div className="text-[11px] font-semibold text-[#0F766E]">
+                Cliente: {data.cliente_nombre}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Grilla de tarjetas por bloque de Ingreso o Zarpe (2 columnas en desktop) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
+          {computed.bloques.map(bloque => (
+            <div
+              key={`${bloque.hora_bloque}_${bloque.salida_dia_siguiente_bloque ? 'next' : 'same'}`}
+              className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs p-4 sm:p-5 space-y-4 break-inside-avoid"
+            >
+              {/* Encabezado de tarjeta */}
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="text-base sm:text-lg font-extrabold text-[#111827]">
+                  {data.tipo === 'recogidas'
+                    ? `Ingreso ${bloque.hora_bloque}`
+                    : `Zarpe ${bloque.hora_bloque}${bloque.salida_dia_siguiente_bloque ? '*' : ''}`}
+                </h3>
+                {data.tipo === 'recogidas' && bloque.llegadas_resumen && (
+                  <span className="text-xs sm:text-[13px] font-bold text-[#0F766E] tabular-nums">
+                    Llegada {bloque.llegadas_resumen}
+                  </span>
+                )}
+                {data.tipo === 'zarpes' && (
+                  <span className="text-xs sm:text-[13px] font-bold text-[#0F766E]">
+                    Salida desde {data.sede_nombre || 'Aeropuerto'}
+                  </span>
+                )}
+              </div>
+
+              {/* Sub-tablas por Móvil */}
+              <div className="space-y-4">
+                {bloque.moviles.map((movil, mIdx) => (
+                  <div key={movil.viaje_id || `${movil.etiqueta_movil}-${mIdx}`} className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-[#0F766E]">
+                        {movil.etiqueta_movil}
+                      </span>
+                      {(movil.vehiculo_patente || movil.conductor_nombre) && (
+                        <span className="text-[11px] text-[#64748B] font-medium">
+                          {[movil.conductor_nombre, movil.vehiculo_patente].filter(Boolean).join(' · ')}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="overflow-x-auto rounded-md border border-[#E5E7EB]">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          {data.tipo === 'recogidas' ? (
+                            <tr className="bg-[#132238] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                              <th className="py-2 px-2.5 w-9 text-center">N°</th>
+                              <th className="py-2 px-2.5">PASAJERO</th>
+                              <th className="py-2 px-2.5 w-24 text-center">RECOGIDA</th>
+                              <th className="py-2 px-2.5 w-24 text-center">SALIDA</th>
+                            </tr>
+                          ) : (
+                            <tr className="bg-[#132238] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                              <th className="py-2 px-2.5 w-9 text-center">N°</th>
+                              <th className="py-2 px-2.5">PASAJERO</th>
+                              <th className="py-2 px-2.5 w-32">SECTOR / COMUNA</th>
+                              <th className="py-2 px-2.5 w-20 text-center">ZARPE</th>
+                            </tr>
+                          )}
+                        </thead>
+                        <tbody className="divide-y divide-[#E5E7EB]">
+                          {data.tipo === 'zarpes' && (
+                            <tr className="bg-[#E6F7F4] text-[#0F766E] font-bold text-[11px]">
+                              <td className="py-1.5 px-2.5" />
+                              <td colSpan={2} className="py-1.5 px-2.5">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Plane className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{data.sede_nombre || 'Aeropuerto'} · Inicio de ruta</span>
+                                </span>
+                              </td>
+                              <td className="py-1.5 px-2.5 text-center font-mono">
+                                {movil.hora_zarpe || bloque.hora_bloque}
+                                {bloque.salida_dia_siguiente_bloque ? '*' : ''}
+                              </td>
+                            </tr>
+                          )}
+
+                          {movil.pasajeros.map((pax, pIdx) => (
+                            <tr
+                              key={pax.viaje_pasajero_id || `${pax.pasajero_id}-${pIdx}`}
+                              className={pIdx % 2 === 1 ? 'bg-[#F8FAFC]' : 'bg-white'}
+                            >
+                              <td className="py-2 px-2.5 text-center text-[#64748B] font-medium tabular-nums">
+                                {pax.orden}
+                              </td>
+                              <td className="py-2 px-2.5 text-[#111827] font-medium">
+                                {pax.nombre}
+                              </td>
+
+                              {data.tipo === 'recogidas' ? (
+                                <>
+                                  <td className="py-2 px-2.5 text-center font-bold text-[#111827] tabular-nums">
+                                    {pax.hora_recogida || '--:--'}
+                                  </td>
+                                  <td
+                                    className={`py-2 px-2.5 text-center font-bold tabular-nums leading-tight ${
+                                      pax.salida_distinta_mayoria
+                                        ? 'bg-[#FEF3C7] text-[#92400E]'
+                                        : pax.hora_salida
+                                          ? 'text-[#111827]'
+                                          : 'text-[#374151] text-[11px] font-semibold'
+                                    }`}
+                                  >
+                                    {pax.salida_label}
+                                  </td>
+                                </>
+                              ) : (
+                                <>
+                                  <td className="py-2 px-2.5 text-[#334155] font-medium">
+                                    {pax.comuna || 'Sin sector'}
+                                  </td>
+                                  <td className="py-2 px-2.5 text-center font-bold text-[#111827] tabular-nums">
+                                    {movil.hora_zarpe || bloque.hora_bloque}
+                                    {pax.salida_dia_siguiente || bloque.salida_dia_siguiente_bloque ? '*' : ''}
+                                  </td>
+                                </>
+                              )}
+                            </tr>
+                          ))}
+
+                          {data.tipo === 'recogidas' && (
+                            <tr className="bg-[#E6F7F4] text-[#0F766E] font-bold text-[11px]">
+                              <td className="py-2 px-2.5" />
+                              <td className="py-2 px-2.5">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Plane className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{data.sede_nombre || 'Aeropuerto'} · Fin de ruta</span>
+                                </span>
+                              </td>
+                              <td className="py-2 px-2.5 text-center font-extrabold tabular-nums">
+                                {movil.hora_llegada_estimada || '--:--'}
+                              </td>
+                              <td className="py-2 px-2.5" />
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Pie: Nota importante + Leyenda */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch pt-1">
+          <div
+            className={`${
+              data.tipo === 'recogidas' && computed.tiene_salidas_distintas
+                ? 'lg:col-span-2'
+                : 'lg:col-span-3'
+            } bg-[#FEF9E7] border border-[#EAB308] border-l-4 rounded-lg px-4 py-3 text-xs text-[#713F12] leading-relaxed`}
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#CA8A04] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p>
+                  <strong className="uppercase tracking-wide">NOTA IMPORTANTE </strong>
+                  {data.tipo === 'recogidas'
+                    ? 'Las horas de recogida pueden variar. Para resolver sus dudas, pueden hacer seguimiento a través de la notificación de inicio de ruta.'
+                    : 'Las horas de zarpe pueden variar según la operación del terminal. Ante cualquier modificación, coordine directamente con la central de Neira Transportes.'}
+                </p>
+                {computed.nota_dia_siguiente && (
+                  <p className="text-[11px] font-semibold text-[#854D0E]">
+                    {computed.nota_dia_siguiente}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {data.tipo === 'recogidas' && computed.tiene_salidas_distintas && (
+            <div className="bg-white border border-[#E2E8F0] rounded-lg px-4 py-3 flex items-center gap-2.5 text-xs text-[#334155]">
+              <span className="w-4 h-4 rounded-xs bg-[#FEF3C7] border border-[#D97706] shrink-0 inline-block" />
+              <span className="font-medium">Hora de salida distinta a la mayoría del ingreso</span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
