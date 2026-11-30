@@ -147,8 +147,32 @@ describe('scheduleBoardUtils', () => {
 
     const blocks = buildSuggestedDailyBlocks(shifts, 'recogidas', 1);
     expect(blocks).toHaveLength(1);
-    expect(blocks[0].moviles).toHaveLength(2); // Excluye a C (requiere_transporte: false) y divide 2 pax en 2 móviles de cap 1
-    expect(blocks[0].moviles[0].etiqueta_movil).toBe('Móvil 01');
-    expect(blocks[0].moviles[1].etiqueta_movil).toBe('Móvil 02');
+    expect(blocks[0].moviles).toHaveLength(2); // Excluye a C (requiere_transporte: false) y divide por corredor geográfico
+    expect(blocks[0].moviles[0].etiqueta_movil).toBe('Móvil 01 · SAN PEDRO - CCP');
+    expect(blocks[0].moviles[1].etiqueta_movil).toBe('Móvil 02 · THNO - HLPN');
+  });
+
+  it('agrupa por corredor SAN PEDRO - CCP vs THNO - HLPN, ordena paradas hacia aeropuerto y respeta usa_movilizacion diario', () => {
+    const shifts: DailyShiftInput[] = [
+      { turno_id: 't1', pasajero_id: 'p1', nombre: 'Ignacio Paredes', comuna: 'Concepción', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true },
+      { turno_id: 't2', pasajero_id: 'p2', nombre: 'Genesis Retamal', comuna: 'San Pedro de la Paz', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true },
+      { turno_id: 't3', pasajero_id: 'p3', nombre: 'Leticia Gomez', comuna: 'Hualpén', hora_entrada: '04:00', hora_salida: '14:00', salida_dia_siguiente: false, usa_movilizacion: true },
+      { turno_id: 't4', pasajero_id: 'p4', nombre: 'Sebastian Sanhueza', comuna: 'Talcahuano', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true },
+      { turno_id: 't5', pasajero_id: 'p5', nombre: 'Karla Moncada', comuna: 'Concepción', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: false }
+    ];
+
+    const blocks = buildSuggestedDailyBlocks(shifts, 'recogidas', 7);
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].moviles).toHaveLength(2);
+
+    // Móvil 1: SAN PEDRO - CCP (San Pedro primero, luego Concepción; Karla excluida solo por hoy)
+    const m1 = blocks[0].moviles[0];
+    expect(m1.etiqueta_movil).toBe('Móvil 01 · SAN PEDRO - CCP');
+    expect(m1.pasajeros.map(p => p.nombre)).toEqual(['Genesis Retamal', 'Ignacio Paredes']);
+
+    // Móvil 2: THNO - HLPN (Talcahuano primero, luego Hualpén)
+    const m2 = blocks[0].moviles[1];
+    expect(m2.etiqueta_movil).toBe('Móvil 02 · THNO - HLPN');
+    expect(m2.pasajeros.map(p => p.nombre)).toEqual(['Sebastian Sanhueza', 'Leticia Gomez']);
   });
 });

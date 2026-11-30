@@ -105,7 +105,9 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
   const [showImporterModal, setShowImporterModal] = useState<boolean>(false);
   const [showNominaDrawer, setShowNominaDrawer] = useState<boolean>(false);
   const [nominaSearch, setNominaSearch] = useState<string>('');
+  const [turnosSearch, setTurnosSearch] = useState<string>('');
   const [savingPaxId, setSavingPaxId] = useState<string | null>(null);
+  const [togglingTurnoId, setTogglingTurnoId] = useState<string | null>(null);
 
   // Modal de envío de correo vía Resend
   const [showEmailModal, setShowEmailModal] = useState<boolean>(false);
@@ -144,7 +146,7 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
         supabase
           .from('turnos_pasajeros')
           .select(
-            'id, pasajero_id, fecha, hora_entrada, hora_salida, salida_dia_siguiente, direccion_recogida, area, estado, pasajero:pasajeros(id, nombre_completo, comuna, direccion_defecto, area, requiere_transporte, fuera_radio)'
+            'id, pasajero_id, fecha, hora_entrada, hora_salida, salida_dia_siguiente, direccion_recogida, area, estado, usa_movilizacion, pasajero:pasajeros(id, nombre_completo, comuna, direccion_defecto, area, requiere_transporte, fuera_radio)'
           )
           .eq('cliente_corporativo_id', clienteId)
           .eq('fecha', fecha)
@@ -202,7 +204,8 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
           hora_entrada: formatTimeShort(t.hora_entrada) || '05:00',
           hora_salida: formatTimeShort(t.hora_salida),
           salida_dia_siguiente: Boolean(t.salida_dia_siguiente),
-          requiere_transporte: t.pasajero?.requiere_transporte !== false
+          requiere_transporte: t.pasajero?.requiere_transporte !== false,
+          usa_movilizacion: t.usa_movilizacion !== false
         }));
         setTurnosDia(mappedTurnos);
       } else {
@@ -270,8 +273,19 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
   }, [blocks]);
 
   const unassignedTurnos = useMemo(
-    () => turnosDia.filter(t => t.requiere_transporte !== false && !assignedPassengerIds.has(t.pasajero_id)),
+    () =>
+      turnosDia.filter(
+        t =>
+          t.requiere_transporte !== false &&
+          t.usa_movilizacion !== false &&
+          !assignedPassengerIds.has(t.pasajero_id)
+      ),
     [turnosDia, assignedPassengerIds]
+  );
+
+  const turnosConTransporteCount = useMemo(
+    () => turnosDia.filter(t => t.requiere_transporte !== false && t.usa_movilizacion !== false).length,
+    [turnosDia]
   );
 
   const paxSinComunaCount = useMemo(
@@ -811,6 +825,70 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
     }
   };
 
+  const handleToggleTurnoMovilizacion = async (turno: DailyShiftInput) => {
+    const nextValue = turno.usa_movilizacion === false;
+    setTogglingTurnoId(turno.turno_id);
+    try {
+      const { error } = await supabase
+        .from('turnos_pasajeros')
+        .update({
+          usa_movilizacion: nextValue,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', turno.turno_id);
+
+      if (error) throw error;
+
+      setTurnosDia(prev =>
+        prev.map(item =>
+          item.turno_id === turno.turno_id ? { ...item, usa_movilizacion: nextValue } : item
+        )
+      );
+
+      // Si avisó que no usa movilización hoy, quitarlo también del borrador de móviles si estaba incluido
+      if (!nextValue) {
+        setBlocks(prev =>
+          prev.map(b => ({
+            ...b,
+            moviles: b.moviles.map(m => ({
+              ...m,
+              pasajeros: m.pasajeros
+                .filter(p => p.pasajero_id !== turno.pasajero_id)
+                .map((p, idx) => ({ ...p, orden: idx + 1 }))
+            }))
+          }))
+        );
+      }
+
+      toast.success(
+        nextValue
+          ? `${turno.nombre} incluido nuevamente en movilización para este día.`
+          : `${turno.nombre} marcado como "No usa movilización" solo para este día.`,
+        'Movilización del Día'
+      );
+    } catch (err: any) {
+      toast.error('No se pudo actualizar el turno: ' + (err?.message || err), 'Error');
+    } finally {
+      setTogglingTurnoId(null);
+    }
+  };
+
+  const filteredTurnosDia = useMemo(() => {
+    const q = turnosSearch.trim().toLowerCase();
+    const list = !q
+      ? turnosDia
+      : turnosDia.filter(
+          t =>
+            t.nombre.toLowerCase().includes(q) ||
+            (t.comuna || '').toLowerCase().includes(q) ||
+            (t.area || '').toLowerCase().includes(q) ||
+            t.hora_entrada.includes(q)
+        );
+    return [...list].sort(
+      (a, b) => a.hora_entrada.localeCompare(b.hora_entrada) || a.nombre.localeCompare(b.nombre)
+    );
+  }, [turnosDia, turnosSearch]);
+
   const filteredNomina = useMemo(() => {
     const q = nominaSearch.trim().toLowerCase();
     if (!q) return pasajerosCatalogo;
@@ -1127,28 +1205,40 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
         </div>
       ) : viewMode === 'turnos' ? (
         <div className="enterprise-card bg-white dark:bg-[#161D27] overflow-hidden">
-          <div className="p-4 border-b border-slate-200 dark:border-[#212A38] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="p-4 border-b border-slate-200 dark:border-[#212A38] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h4 className="text-sm font-bold text-slate-900 dark:text-white">
                 Turnos del Rol Cargados — {fecha.split('-').reverse().join('/')}
               </h4>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Listado completo de colaboradores con turno activo este día importados desde Excel.
+                Haz clic en el botón de movilización para excluir a alguien solo por hoy (ej. si avisó con previo aviso) sin afectar otros días.
               </p>
             </div>
-            {turnosDia.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setViewMode('editor');
-                  handleGenerateProposal();
-                }}
-                className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>Generar Móviles desde estos Turnos</span>
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                <input
+                  type="text"
+                  value={turnosSearch}
+                  onChange={e => setTurnosSearch(e.target.value)}
+                  placeholder="Buscar nombre, comuna u hora..."
+                  className="enterprise-input pl-8 py-1.5 text-xs w-52"
+                />
+              </div>
+              {turnosConTransporteCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('editor');
+                    handleGenerateProposal();
+                  }}
+                  className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Generar Móviles ({turnosConTransporteCount})</span>
+                </button>
+              )}
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -1159,22 +1249,33 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
                   <th className="py-2.5 px-3 text-center">Ingreso</th>
                   <th className="py-2.5 px-3 text-center">Salida</th>
                   <th className="py-2.5 px-3">Sector / Comuna</th>
-                  <th className="py-2.5 px-3 text-center">Transporte</th>
+                  <th className="py-2.5 px-3 text-center">Movilización Hoy</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-[#212A38]">
-                {turnosDia.length === 0 ? (
+                {filteredTurnosDia.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-slate-400">
-                      No hay turnos cargados para esta fecha. Selecciona una fecha de la barra superior o sube el Excel.
+                      {turnosDia.length === 0
+                        ? 'No hay turnos cargados para esta fecha. Selecciona una fecha de la barra superior o sube el Excel.'
+                        : 'Sin coincidencias para la búsqueda.'}
                     </td>
                   </tr>
                 ) : (
-                  [...turnosDia]
-                    .sort((a, b) => a.hora_entrada.localeCompare(b.hora_entrada) || a.nombre.localeCompare(b.nombre))
-                    .map(t => (
-                      <tr key={t.turno_id} className="hover:bg-slate-50 dark:hover:bg-[#1C2533]">
-                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">{t.nombre}</td>
+                  filteredTurnosDia.map(t => {
+                    const excludedPermanent = t.requiere_transporte === false;
+                    const excludedToday = t.usa_movilizacion === false;
+                    const isExcluded = excludedPermanent || excludedToday;
+                    return (
+                      <tr
+                        key={t.turno_id}
+                        className={`hover:bg-slate-50 dark:hover:bg-[#1C2533] ${
+                          isExcluded ? 'opacity-65 bg-slate-50/70 dark:bg-[#0D1117]/60' : ''
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-white">
+                          <span className={isExcluded ? 'line-through text-slate-500' : ''}>{t.nombre}</span>
+                        </td>
                         <td className="py-2.5 px-3">
                           <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#212A38] text-[10px] font-bold">
                             {t.area || '-'}
@@ -1190,18 +1291,35 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
                           {t.comuna || <span className="italic text-slate-400">Sin comuna</span>}
                         </td>
                         <td className="py-2.5 px-3 text-center">
-                          {t.requiere_transporte !== false ? (
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-bold">
-                              Sí
+                          {excludedPermanent ? (
+                            <span
+                              title="Marcado como sin transporte fijo en Nómina y Comunas"
+                              className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[10px] font-bold"
+                            >
+                              Fijo: No usa
                             </span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                              Excluido
-                            </span>
+                            <button
+                              type="button"
+                              disabled={togglingTurnoId === t.turno_id}
+                              onClick={() => handleToggleTurnoMovilizacion(t)}
+                              className={`px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors cursor-pointer disabled:opacity-50 ${
+                                excludedToday
+                                  ? 'bg-amber-100 text-amber-800 border-amber-300 hover:bg-amber-200'
+                                  : 'bg-emerald-100 text-emerald-800 border-emerald-300 hover:bg-emerald-200'
+                              }`}
+                            >
+                              {togglingTurnoId === t.turno_id
+                                ? 'Guardando...'
+                                : excludedToday
+                                  ? 'No usa hoy'
+                                  : 'Sí usa hoy'}
+                            </button>
                           )}
                         </td>
                       </tr>
-                    ))
+                    );
+                  })
                 )}
               </tbody>
             </table>
@@ -1247,11 +1365,11 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
               <button
                 type="button"
                 onClick={handleGenerateProposal}
-                disabled={turnosDia.length === 0}
+                disabled={turnosConTransporteCount === 0}
                 className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Generar desde Rol ({turnosDia.filter(t => t.requiere_transporte !== false).length})</span>
+                <span>Generar desde Rol ({turnosConTransporteCount})</span>
               </button>
 
               <button
@@ -1361,7 +1479,7 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
                             type="text"
                             value={movil.etiqueta_movil}
                             onChange={e => handleUpdateMovil(block.id, mIdx, { etiqueta_movil: e.target.value })}
-                            className="enterprise-input py-1 px-2 text-xs font-bold text-teal-700 dark:text-teal-400 w-28"
+                            className="enterprise-input py-1 px-2 text-xs font-bold text-teal-700 dark:text-teal-400 w-52"
                           />
                           {tipo === 'recogidas' ? (
                             <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-semibold">
@@ -1493,11 +1611,25 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
                                     <div className="font-semibold text-slate-800 dark:text-gray-100 leading-tight">
                                       {pax.nombre}
                                     </div>
-                                    {(pax.comuna || pax.direccion) && (
-                                      <div className="text-[10px] text-slate-400 truncate max-w-[190px]" title={pax.direccion || pax.comuna || ''}>
-                                        {[pax.comuna, pax.direccion].filter(Boolean).join(' · ')}
-                                      </div>
-                                    )}
+                                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                      {pax.comuna ? (
+                                        <span className="px-1.5 py-0.2 rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[9px] font-bold">
+                                          {pax.comuna}
+                                        </span>
+                                      ) : (
+                                        <span className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 text-[9px] font-semibold">
+                                          Sin comuna
+                                        </span>
+                                      )}
+                                      {pax.direccion && (
+                                        <span
+                                          className="text-[10px] text-slate-400 truncate max-w-[175px]"
+                                          title={pax.direccion}
+                                        >
+                                          {pax.direccion}
+                                        </span>
+                                      )}
+                                    </div>
                                   </td>
 
                                   {tipo === 'recogidas' ? (
@@ -1584,7 +1716,7 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
                                               Number(e.target.value)
                                             )
                                           }
-                                          className="enterprise-input py-0.5 px-1 text-[10px] w-14"
+                                          className="enterprise-input py-0.5 px-1 text-[10px] max-w-[110px]"
                                           title="Cambiar de móvil"
                                         >
                                           {block.moviles.map((optM, optIdx) => (

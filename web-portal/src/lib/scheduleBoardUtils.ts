@@ -321,19 +321,117 @@ export interface DailyShiftInput {
   hora_entrada: string; // HH:MM
   hora_salida: string | null; // HH:MM | null
   salida_dia_siguiente: boolean;
-  requiere_transporte?: boolean;
+  requiere_transporte?: boolean; // Fijo del pasajero (Nómina)
+  usa_movilizacion?: boolean; // Puntual de ese día (Turnos Cargados)
+}
+
+export type CorridorKey = 'SAN_PEDRO_CCP' | 'THNO_HLPN' | 'OTROS';
+
+export interface CorridorClassification {
+  key: CorridorKey;
+  label: string;
+  corridorPriority: number;
+  /** Orden geográfico hacia el Aeropuerto de Concepción (menor = más lejano, se recoge primero) */
+  stopOrder: number;
+}
+
+function normalizeGeoText(text?: string | null): string {
+  return (text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Clasifica a un pasajero en los corredores operacionales del Gran Concepción
+ * hacia el Aeropuerto Carriel Sur (Concepción):
+ *  - SAN PEDRO - CCP: Lota / Coronel -> San Pedro de la Paz -> Hualqui / Chiguayante -> Concepción -> Tomé / Penco
+ *  - THNO - HLPN: Talcahuano -> Hualpén
+ *  - SIN SECTOR: sin comuna o fuera de los corredores habituales
+ */
+export function classifyConcepcionCorridor(
+  comuna?: string | null,
+  direccion?: string | null
+): CorridorClassification {
+  const com = normalizeGeoText(comuna);
+  const full = `${com} ${normalizeGeoText(direccion)}`.trim();
+
+  // 1. Corredor THNO - HLPN (Península Talcahuano / Hualpén)
+  if (
+    /\b(talcahuano|thno|san vicente|tumbes|higueras|medio camino|salinas|denavi|brisas del sol|los cerros)\b/.test(
+      com || full
+    )
+  ) {
+    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 20 };
+  }
+  if (/\b(hualpen|hlpn|penuelas|lan c)\b/.test(com || full)) {
+    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 35 };
+  }
+
+  // 2. Corredor SAN PEDRO - CCP (Sur / Centro / Oriente)
+  if (/\blota\b/.test(com || full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 10 };
+  }
+  if (/\bcoronel\b/.test(com || full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 15 };
+  }
+  if (
+    /\b(san pedro|lomas coloradas|boca sur|michaihue|candelaria|andalue|huertos familiares|villa spring|san pedro de la paz)\b/.test(
+      com || full
+    )
+  ) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 20 };
+  }
+  if (/\bhualqui\b/.test(com || full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 25 };
+  }
+  if (/\bchiguayante\b/.test(com || full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 30 };
+  }
+  if (
+    /\b(concepcion|ccp|nonguen|collao|palomares|barrio norte|lorenzo arenas|lomas de san|pedro de valdivia|aguitas)\b/.test(
+      com || full
+    )
+  ) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 40 };
+  }
+  if (/\btome\b/.test(com || full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 42 };
+  }
+  if (/\b(penco|lirquen)\b/.test(com || full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 45 };
+  }
+
+  // Fallback: si no se detectó en comuna, revisar texto completo de dirección
+  if (com) {
+    if (/\b(talcahuano|thno)\b/.test(full)) {
+      return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 20 };
+    }
+    if (/\b(hualpen|hlpn)\b/.test(full)) {
+      return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 35 };
+    }
+    if (/\b(san pedro|concepcion|chiguayante|penco|coronel|tome|hualqui|lota)\b/.test(full)) {
+      return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 35 };
+    }
+  }
+
+  return { key: 'OTROS', label: 'SIN SECTOR', corridorPriority: 3, stopOrder: 99 };
 }
 
 /**
  * Construye una propuesta inicial de bloques/móviles para un día dado
- * a partir de los turnos importados del rol de Acciona.
+ * a partir de los turnos importados del rol de Acciona, agrupando por corredor
+ * geográfico (SAN PEDRO - CCP vs THNO - HLPN) y ordenando paradas hacia/desde el Aeropuerto.
  */
 export function buildSuggestedDailyBlocks(
   shifts: DailyShiftInput[],
   tipo: BoardType,
   maxPaxPerMovil = 7
 ): Array<{ hora_bloque: string; moviles: BoardMovil[] }> {
-  const activeShifts = shifts.filter(s => s.requiere_transporte !== false);
+  const activeShifts = shifts.filter(
+    s => s.requiere_transporte !== false && s.usa_movilizacion !== false
+  );
   const grouped = new Map<string, DailyShiftInput[]>();
 
   for (const s of activeShifts) {
@@ -355,41 +453,77 @@ export function buildSuggestedDailyBlocks(
 
   return sortedKeys.map(key => {
     const [, horaBloque] = key.split('_');
-    const items = (grouped.get(key) || []).sort((a, b) => {
-      const comA = (a.comuna || '').localeCompare(b.comuna || '');
-      if (comA !== 0) return comA;
-      return a.nombre.localeCompare(b.nombre);
-    });
+    const rawItems = grouped.get(key) || [];
+
+    // Agrupar dentro del bloque horario por corredor geográfico
+    const corridorBuckets = new Map<
+      CorridorKey,
+      { label: string; priority: number; items: Array<{ shift: DailyShiftInput; stopOrder: number }> }
+    >();
+
+    for (const shift of rawItems) {
+      const geo = classifyConcepcionCorridor(shift.comuna, shift.direccion);
+      const bucket = corridorBuckets.get(geo.key) || {
+        label: geo.label,
+        priority: geo.corridorPriority,
+        items: []
+      };
+      bucket.items.push({ shift, stopOrder: geo.stopOrder });
+      corridorBuckets.set(geo.key, bucket);
+    }
+
+    const orderedCorridors = [...corridorBuckets.values()].sort(
+      (a, b) => a.priority - b.priority
+    );
 
     const moviles: BoardMovil[] = [];
-    const numMoviles = Math.ceil(items.length / capacity);
+    let movilCounter = 0;
 
-    for (let mIdx = 0; mIdx < numMoviles; mIdx++) {
-      const slice = items.slice(mIdx * capacity, (mIdx + 1) * capacity);
-      const suggested =
-        tipo === 'recogidas'
-          ? suggestPickupTimesForMovil(horaBloque, slice.length)
-          : { hora_llegada_estimada: null, horas_recogida: slice.map(() => null) };
-
-      moviles.push({
-        etiqueta_movil: `Móvil ${String(mIdx + 1).padStart(2, '0')}`,
-        orden_movil: mIdx + 1,
-        hora_ingreso: tipo === 'recogidas' ? horaBloque : null,
-        hora_llegada_estimada: tipo === 'recogidas' ? suggested.hora_llegada_estimada : null,
-        hora_zarpe: tipo === 'zarpes' ? horaBloque : null,
-        pasajeros: slice.map((s, pIdx) => ({
-          pasajero_id: s.pasajero_id,
-          turno_id: s.turno_id,
-          orden: pIdx + 1,
-          nombre: s.nombre,
-          area: s.area ?? null,
-          comuna: s.comuna ?? null,
-          direccion: s.direccion ?? null,
-          hora_recogida: tipo === 'recogidas' ? suggested.horas_recogida[pIdx] : null,
-          hora_salida: formatTimeShort(s.hora_salida),
-          salida_dia_siguiente: s.salida_dia_siguiente
-        }))
+    for (const corridor of orderedCorridors) {
+      // En recogidas: más lejano al aeropuerto primero (ascendente).
+      // En zarpes: más cercano al aeropuerto primero (descendente).
+      const sortedItems = [...corridor.items].sort((a, b) => {
+        const diff =
+          tipo === 'recogidas' ? a.stopOrder - b.stopOrder : b.stopOrder - a.stopOrder;
+        if (diff !== 0) return diff;
+        const comCmp = (a.shift.comuna || '').localeCompare(b.shift.comuna || '');
+        if (comCmp !== 0) return comCmp;
+        return a.shift.nombre.localeCompare(b.shift.nombre);
       });
+
+      const numMoviles = Math.ceil(sortedItems.length / capacity);
+
+      for (let mIdx = 0; mIdx < numMoviles; mIdx++) {
+        movilCounter += 1;
+        const slice = sortedItems
+          .slice(mIdx * capacity, (mIdx + 1) * capacity)
+          .map(x => x.shift);
+
+        const suggested =
+          tipo === 'recogidas'
+            ? suggestPickupTimesForMovil(horaBloque, slice.length)
+            : { hora_llegada_estimada: null, horas_recogida: slice.map(() => null) };
+
+        moviles.push({
+          etiqueta_movil: `Móvil ${String(movilCounter).padStart(2, '0')} · ${corridor.label}`,
+          orden_movil: movilCounter,
+          hora_ingreso: tipo === 'recogidas' ? horaBloque : null,
+          hora_llegada_estimada: tipo === 'recogidas' ? suggested.hora_llegada_estimada : null,
+          hora_zarpe: tipo === 'zarpes' ? horaBloque : null,
+          pasajeros: slice.map((s, pIdx) => ({
+            pasajero_id: s.pasajero_id,
+            turno_id: s.turno_id,
+            orden: pIdx + 1,
+            nombre: s.nombre,
+            area: s.area ?? null,
+            comuna: s.comuna ?? null,
+            direccion: s.direccion ?? null,
+            hora_recogida: tipo === 'recogidas' ? suggested.horas_recogida[pIdx] : null,
+            hora_salida: formatTimeShort(s.hora_salida),
+            salida_dia_siguiente: s.salida_dia_siguiente
+          }))
+        });
+      }
     }
 
     return {
