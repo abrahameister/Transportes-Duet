@@ -109,6 +109,11 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
   const [turnosSearch, setTurnosSearch] = useState<string>('');
   const [savingPaxId, setSavingPaxId] = useState<string | null>(null);
   const [togglingTurnoId, setTogglingTurnoId] = useState<string | null>(null);
+  const [expandedAddressKeys, setExpandedAddressKeys] = useState<Record<string, boolean>>({});
+
+  const toggleAddressVisible = (key: string) => {
+    setExpandedAddressKeys(prev => ({ ...prev, [key]: !prev[key] }));
+  };
 
   // Modal de envío de correo vía Resend
   const [showEmailModal, setShowEmailModal] = useState<boolean>(false);
@@ -1584,195 +1589,209 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
                         </select>
                       </div>
 
-                      {/* Lista responsive de paradas (cero scroll horizontal en teléfono, tablet y notebook) */}
-                      <div className="rounded-xl border border-slate-200 dark:border-[#212A38] bg-white dark:bg-[#161D27] overflow-hidden">
-                        <div className="bg-[#0F274A] text-white px-3 py-2 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
-                          <span>Paradas del Móvil ({movil.pasajeros.length})</span>
-                          <span className="text-slate-300 font-semibold normal-case">
-                            {tipo === 'recogidas' ? 'Orden de recogida → Aeropuerto' : 'Orden de bajada desde Aeropuerto'}
+                      {/* Lista compacta y responsiva de paradas (dirección oculta bajo demanda) */}
+                      <div className="rounded-lg border border-slate-200 dark:border-[#212A38] bg-white dark:bg-[#161D27] overflow-hidden">
+                        <div className="bg-[#0F274A] text-white px-2.5 py-1.5 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
+                          <span>Paradas ({movil.pasajeros.length})</span>
+                          <span className="text-slate-300 font-medium normal-case text-[10px]">
+                            Toca la comuna para ver dirección
                           </span>
                         </div>
 
                         {movil.pasajeros.length === 0 ? (
-                          <div className="py-6 px-4 text-center text-xs text-slate-400">
+                          <div className="py-4 px-3 text-center text-xs text-slate-400">
                             Sin pasajeros en este móvil. Agrega uno abajo.
                           </div>
                         ) : (
                           <div className="divide-y divide-slate-100 dark:divide-[#212A38]">
-                            {movil.pasajeros.map((pax, pIdx) => (
-                              <div
-                                key={`${pax.pasajero_id}-${pIdx}`}
-                                className={`p-3 space-y-2.5 ${
-                                  pIdx % 2 === 1 ? 'bg-slate-50/60 dark:bg-[#1A222E]/60' : ''
-                                }`}
-                              >
-                                {/* Fila 1: Orden + Pasajero/Comuna/Dirección + Mover/Quitar */}
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                                    {/* Controles táctiles de orden */}
-                                    <div className="flex flex-col items-center justify-center rounded-lg bg-slate-100 dark:bg-[#0D1117] border border-slate-200 dark:border-[#2E3C51] px-1 py-0.5 shrink-0">
+                            {movil.pasajeros.map((pax, pIdx) => {
+                              const addrKey = `${block.id}-${mIdx}-${pax.pasajero_id}-${pIdx}`;
+                              const showAddr = Boolean(expandedAddressKeys[addrKey]);
+                              return (
+                                <div
+                                  key={`${pax.pasajero_id}-${pIdx}`}
+                                  className={`px-2.5 py-1.5 space-y-1.5 ${
+                                    pIdx % 2 === 1 ? 'bg-slate-50/70 dark:bg-[#1A222E]/60' : ''
+                                  }`}
+                                >
+                                  {/* Línea 1: Orden + Nombre + Comuna (clic = ver dirección) + Mover + Quitar */}
+                                  <div className="flex items-center justify-between gap-1.5">
+                                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                      <div className="inline-flex items-center gap-0.5 rounded bg-slate-100 dark:bg-[#0D1117] border border-slate-200 dark:border-[#2E3C51] px-1 py-0.5 shrink-0">
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMovePassengerOrder(block.id, mIdx, pIdx, -1)}
+                                          disabled={pIdx === 0}
+                                          className="text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 cursor-pointer"
+                                          title="Subir"
+                                        >
+                                          <ArrowUp className="w-3 h-3" />
+                                        </button>
+                                        <span className="text-[10px] font-mono font-bold text-[#0F274A] dark:text-white w-3.5 text-center">
+                                          {pIdx + 1}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleMovePassengerOrder(block.id, mIdx, pIdx, 1)}
+                                          disabled={pIdx === movil.pasajeros.length - 1}
+                                          className="text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 cursor-pointer"
+                                          title="Bajar"
+                                        >
+                                          <ArrowDown className="w-3 h-3" />
+                                        </button>
+                                      </div>
+
+                                      <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                        {pax.nombre}
+                                      </span>
+
                                       <button
                                         type="button"
-                                        onClick={() => handleMovePassengerOrder(block.id, mIdx, pIdx, -1)}
-                                        disabled={pIdx === 0}
-                                        className="p-0.5 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 cursor-pointer"
-                                        title="Subir parada"
+                                        onClick={() => pax.direccion && toggleAddressVisible(addrKey)}
+                                        disabled={!pax.direccion}
+                                        title={pax.direccion ? 'Clic para ver/ocultar dirección' : 'Sin dirección registrada'}
+                                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0 transition-colors ${
+                                          pax.comuna
+                                            ? showAddr
+                                              ? 'bg-blue-600 text-white'
+                                              : 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100'
+                                            : 'bg-amber-50 text-amber-700'
+                                        } ${pax.direccion ? 'cursor-pointer' : 'cursor-default'}`}
                                       >
-                                        <ArrowUp className="w-3.5 h-3.5" />
+                                        {pax.direccion && <MapPin className="w-2.5 h-2.5 shrink-0" />}
+                                        <span>{pax.comuna || 'Sin comuna'}</span>
                                       </button>
-                                      <span className="text-[11px] font-mono font-extrabold text-[#0F274A] dark:text-white leading-none py-0.5">
-                                        {pIdx + 1}
+                                    </div>
+
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      {block.moviles.length > 1 && (
+                                        <select
+                                          value={mIdx}
+                                          onChange={e =>
+                                            handleTransferPassengerMovil(
+                                              block.id,
+                                              mIdx,
+                                              pIdx,
+                                              Number(e.target.value)
+                                            )
+                                          }
+                                          className="enterprise-input py-0.5 px-1.5 text-[10px] font-bold w-16"
+                                          title="Mover a otro móvil"
+                                        >
+                                          {block.moviles.map((optM, optIdx) => (
+                                            <option key={optIdx} value={optIdx}>
+                                              {`M${String(optIdx + 1).padStart(2, '0')} · ${optM.etiqueta_movil.replace(/^Móvil\s*\d+\s*·?\s*/i, '') || optM.etiqueta_movil}`}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemovePassenger(block.id, mIdx, pIdx)}
+                                        className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                                        title="Quitar pasajero"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  {/* Dirección desplegable solo cuando el usuario la quiere ver */}
+                                  {showAddr && pax.direccion && (
+                                    <div className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-blue-50/70 dark:bg-blue-950/30 border border-blue-100 dark:border-blue-900/50 text-[11px] text-slate-700 dark:text-slate-300">
+                                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                                        <MapPin className="w-3 h-3 text-blue-600 shrink-0" />
+                                        <span className="break-words">{pax.direccion}</span>
                                       </span>
                                       <button
                                         type="button"
-                                        onClick={() => handleMovePassengerOrder(block.id, mIdx, pIdx, 1)}
-                                        disabled={pIdx === movil.pasajeros.length - 1}
-                                        className="p-0.5 text-slate-500 hover:text-slate-900 dark:hover:text-white disabled:opacity-25 cursor-pointer"
-                                        title="Bajar parada"
+                                        onClick={() => toggleAddressVisible(addrKey)}
+                                        className="text-[10px] text-blue-700 dark:text-blue-400 font-semibold hover:underline shrink-0 cursor-pointer"
                                       >
-                                        <ArrowDown className="w-3.5 h-3.5" />
+                                        Ocultar
                                       </button>
                                     </div>
+                                  )}
 
-                                    <div className="min-w-0 flex-1">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="text-xs sm:text-[13px] font-bold text-slate-900 dark:text-white leading-snug">
-                                          {pax.nombre}
-                                        </span>
-                                        {pax.comuna ? (
-                                          <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/60 border border-blue-200/70 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-[10px] font-bold">
-                                            {pax.comuna}
-                                          </span>
-                                        ) : (
-                                          <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-semibold">
-                                            Sin comuna
-                                          </span>
-                                        )}
-                                      </div>
-                                      {pax.direccion && (
-                                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 break-words leading-snug">
-                                          {pax.direccion}
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  {/* Acciones: Cambiar de móvil + Quitar */}
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    {block.moviles.length > 1 && (
-                                      <select
-                                        value={mIdx}
-                                        onChange={e =>
-                                          handleTransferPassengerMovil(
-                                            block.id,
-                                            mIdx,
-                                            pIdx,
-                                            Number(e.target.value)
-                                          )
-                                        }
-                                        className="enterprise-input py-1 px-2 text-[11px] font-semibold max-w-[130px] sm:max-w-[165px]"
-                                        title="Mover pasajero a otro móvil"
-                                      >
-                                        {block.moviles.map((optM, optIdx) => (
-                                          <option key={optIdx} value={optIdx}>
-                                            {optM.etiqueta_movil.replace('Móvil ', 'M')}
-                                          </option>
-                                        ))}
-                                      </select>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemovePassenger(block.id, mIdx, pIdx)}
-                                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
-                                      title="Quitar pasajero de este móvil"
-                                    >
-                                      <X className="w-4 h-4" />
-                                    </button>
-                                  </div>
-                                </div>
-
-                                {/* Fila 2: Horarios (Recogidas) o Sector (Zarpes) */}
-                                {tipo === 'recogidas' ? (
-                                  <div className="grid grid-cols-2 gap-2.5 pl-9">
-                                    <div>
-                                      <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1">
-                                        Recogida
+                                  {/* Línea 2: Controles compactos en una sola franja */}
+                                  {tipo === 'recogidas' ? (
+                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                                      <label className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-semibold">
+                                        <span className="text-[10px] uppercase">Rec:</span>
+                                        <input
+                                          type="time"
+                                          value={pax.hora_recogida || ''}
+                                          onChange={e =>
+                                            handleUpdatePassenger(block.id, mIdx, pIdx, {
+                                              hora_recogida: e.target.value || null
+                                            })
+                                          }
+                                          className="enterprise-input py-0.5 px-1.5 text-[11px] font-mono font-bold w-24"
+                                        />
                                       </label>
-                                      <input
-                                        type="time"
-                                        value={pax.hora_recogida || ''}
-                                        onChange={e =>
-                                          handleUpdatePassenger(block.id, mIdx, pIdx, {
-                                            hora_recogida: e.target.value || null
-                                          })
-                                        }
-                                        className="enterprise-input w-full py-1.5 px-2 text-xs font-mono font-bold"
-                                      />
-                                    </div>
-                                    <div>
-                                      <div className="flex items-center justify-between mb-1">
-                                        <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                                          Salida
-                                        </label>
-                                        <div className="flex items-center gap-2 text-[10px] text-slate-500">
-                                          <button
-                                            type="button"
-                                            onClick={() =>
+
+                                      <label className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-semibold">
+                                        <span className="text-[10px] uppercase">Sal:</span>
+                                        <input
+                                          type="time"
+                                          value={pax.hora_salida || ''}
+                                          onChange={e =>
+                                            handleUpdatePassenger(block.id, mIdx, pIdx, {
+                                              hora_salida: e.target.value || null
+                                            })
+                                          }
+                                          className="enterprise-input py-0.5 px-1.5 text-[11px] font-mono font-bold w-24"
+                                        />
+                                      </label>
+
+                                      <div className="inline-flex items-center gap-2 text-[10px] text-slate-500 ml-auto">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleUpdatePassenger(block.id, mIdx, pIdx, {
+                                              hora_salida: null,
+                                              salida_dia_siguiente: false
+                                            })
+                                          }
+                                          className={`underline cursor-pointer ${
+                                            !pax.hora_salida ? 'text-amber-600 font-bold' : 'hover:text-slate-800'
+                                          }`}
+                                        >
+                                          Por conf.
+                                        </button>
+                                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                                          <input
+                                            type="checkbox"
+                                            checked={Boolean(pax.salida_dia_siguiente)}
+                                            onChange={e =>
                                               handleUpdatePassenger(block.id, mIdx, pIdx, {
-                                                hora_salida: null,
-                                                salida_dia_siguiente: false
+                                                salida_dia_siguiente: e.target.checked
                                               })
                                             }
-                                            className={`underline cursor-pointer ${
-                                              !pax.hora_salida ? 'text-amber-600 font-bold' : 'hover:text-slate-800'
-                                            }`}
-                                          >
-                                            Por conf.
-                                          </button>
-                                          <label className="inline-flex items-center gap-1 cursor-pointer">
-                                            <input
-                                              type="checkbox"
-                                              checked={Boolean(pax.salida_dia_siguiente)}
-                                              onChange={e =>
-                                                handleUpdatePassenger(block.id, mIdx, pIdx, {
-                                                  salida_dia_siguiente: e.target.checked
-                                                })
-                                              }
-                                            />
-                                            <span>*Día+1</span>
-                                          </label>
-                                        </div>
+                                          />
+                                          <span>*Día+1</span>
+                                        </label>
                                       </div>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-[10px] font-bold uppercase text-slate-500 shrink-0">
+                                        Sector:
+                                      </span>
                                       <input
-                                        type="time"
-                                        value={pax.hora_salida || ''}
+                                        type="text"
+                                        value={pax.comuna || ''}
                                         onChange={e =>
-                                          handleUpdatePassenger(block.id, mIdx, pIdx, {
-                                            hora_salida: e.target.value || null
-                                          })
+                                          handleUpdatePassenger(block.id, mIdx, pIdx, { comuna: e.target.value })
                                         }
-                                        className="enterprise-input w-full py-1.5 px-2 text-xs font-mono font-bold"
+                                        placeholder="Ej. Talcahuano"
+                                        className="enterprise-input py-0.5 px-2 text-[11px] flex-1"
                                       />
                                     </div>
-                                  </div>
-                                ) : (
-                                  <div className="pl-9">
-                                    <label className="block text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-1">
-                                      Sector / Comuna (visible en tablero Zarpes)
-                                    </label>
-                                    <input
-                                      type="text"
-                                      value={pax.comuna || ''}
-                                      onChange={e =>
-                                        handleUpdatePassenger(block.id, mIdx, pIdx, { comuna: e.target.value })
-                                      }
-                                      placeholder="Ej. Talcahuano"
-                                      className="enterprise-input py-1.5 px-2.5 text-xs w-full"
-                                    />
-                                  </div>
-                                )}
-                              </div>
-                            ))}
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
