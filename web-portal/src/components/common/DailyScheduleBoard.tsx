@@ -22,6 +22,20 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
 
   const computed = useMemo(() => buildComputedScheduleBoard(data), [data]);
 
+  const totalMoviles = useMemo(
+    () => computed.bloques.reduce((acc, b) => acc + b.moviles.length, 0),
+    [computed.bloques]
+  );
+
+  const totalPasajeros = useMemo(
+    () =>
+      computed.bloques.reduce(
+        (acc, b) => acc + b.moviles.reduce((s, m) => s + m.pasajeros.length, 0),
+        0
+      ),
+    [computed.bloques]
+  );
+
   const handlePrint = () => {
     if (!printRef.current) return;
     const printWindow = window.open('', '_blank', 'width=1120,height=820');
@@ -34,6 +48,12 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
       .map(el => el.outerHTML)
       .join('\n');
 
+    const origin = window.location.origin;
+    const htmlWithAbsLogo = printRef.current.outerHTML.replace(
+      /src="\/Neira_Logo\.png"/g,
+      `src="${origin}/Neira_Logo.png"`
+    );
+
     printWindow.document.write(`
       <!doctype html>
       <html lang="es">
@@ -44,7 +64,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
           <style>
             @page { size: landscape; margin: 10mm; }
             body {
-              background: #F4F6F9 !important;
+              background: #F4F6FA !important;
               color: #0F172A !important;
               -webkit-print-color-adjust: exact !important;
               print-color-adjust: exact !important;
@@ -56,7 +76,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
           </style>
         </head>
         <body>
-          ${printRef.current.outerHTML}
+          ${htmlWithAbsLogo}
           <script>
             window.onload = function() {
               setTimeout(function() { window.print(); }, 250);
@@ -92,36 +112,61 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
             onClick={handlePrint}
             className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] bg-white dark:bg-[#161D27] hover:bg-slate-50 dark:hover:bg-[#212A38] text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
           >
-            <Printer className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+            <Printer className="w-3.5 h-3.5 text-[#B91C1C]" />
             <span>Imprimir / Guardar PDF</span>
           </button>
         </div>
       )}
 
-      {/* CONTENEDOR FIEL AL DISEÑO SOLICITADO (SIEMPRE FONDO CLARO PARA MÁXIMA LEGIBILIDAD E IMPRESIÓN) */}
+      {/* CONTENEDOR EJECUTIVO NEIRA TRANSPORTES (FONDO CLARO PARA MÁXIMA LEGIBILIDAD, CORREO Y PDF) */}
       <div
         ref={printRef}
-        className="bg-[#F4F6F9] text-[#0F172A] rounded-2xl p-4 sm:p-6 border border-slate-200 shadow-sm space-y-5 font-sans"
+        className="bg-[#F4F6FA] text-[#0F172A] rounded-2xl p-4 sm:p-6 border border-[#DCE3EE] shadow-sm space-y-5 font-sans"
       >
-        {/* Cabecera superior con línea verde-petróleo */}
-        <div className="border-b-2 border-[#0D9488] pb-3 flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-          <div>
-            <h2 className="text-lg sm:text-[22px] font-extrabold tracking-tight text-[#111827] leading-tight uppercase">
-              {computed.titulo}
-            </h2>
-            <p className="text-xs sm:text-[13px] text-[#4B5563] mt-1 font-medium">
-              {computed.subtitulo}
-            </p>
+        {/* Cabecera Ejecutiva con Logo Oficial Neira Transportes */}
+        <div className="bg-white rounded-xl border border-[#DCE3EE] overflow-hidden shadow-2xs">
+          {/* Franja bicolor corporativa Neira: Rojo + Azul Marino */}
+          <div className="h-1.5 w-full flex">
+            <div className="w-2/5 bg-[#B91C1C]" />
+            <div className="w-3/5 bg-[#103778]" />
           </div>
-          <div className="text-left sm:text-right shrink-0">
-            <div className="text-sm font-extrabold text-[#111827] tracking-tight">
-              {brandName}
-            </div>
-            {data.cliente_nombre && (
-              <div className="text-[11px] font-semibold text-[#0F766E]">
-                Cliente: {data.cliente_nombre}
+
+          <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="bg-white rounded-lg p-1.5 border border-slate-100 shrink-0">
+                <img
+                  src="/Neira_Logo.png"
+                  alt={brandName}
+                  className="h-12 sm:h-14 w-auto object-contain"
+                />
               </div>
-            )}
+              <div className="min-w-0">
+                <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[#B91C1C] text-[10px] font-extrabold uppercase tracking-wider mb-1">
+                  <span>
+                    {data.tipo === 'recogidas'
+                      ? 'Programación Diaria · Recogidas'
+                      : 'Programación Diaria · Zarpes'}
+                  </span>
+                </div>
+                <h2 className="text-base sm:text-xl font-extrabold tracking-tight text-[#0F274A] leading-tight uppercase">
+                  {computed.titulo}
+                </h2>
+                <p className="text-xs sm:text-[13px] text-[#475569] mt-0.5 font-medium">
+                  {computed.subtitulo}
+                </p>
+              </div>
+            </div>
+
+            <div className="sm:text-right shrink-0 bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg px-3.5 py-2.5">
+              {data.cliente_nombre && (
+                <div className="text-xs font-extrabold text-[#0F274A]">
+                  {data.cliente_nombre}
+                </div>
+              )}
+              <div className="text-[11px] font-semibold text-[#64748B] mt-0.5">
+                {computed.bloques.length} {data.tipo === 'recogidas' ? 'ingreso(s)' : 'zarpe(s)'} · {totalMoviles} móvil(es) · {totalPasajeros} pasajero(s)
+              </div>
+            </div>
           </div>
         </div>
 
@@ -130,23 +175,23 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
           {computed.bloques.map(bloque => (
             <div
               key={`${bloque.hora_bloque}_${bloque.salida_dia_siguiente_bloque ? 'next' : 'same'}`}
-              className="bg-white rounded-xl border border-[#E2E8F0] shadow-xs p-4 sm:p-5 space-y-4 break-inside-avoid"
+              className="bg-white rounded-xl border border-[#DCE3EE] border-t-[3px] border-t-[#103778] shadow-xs p-4 sm:p-5 space-y-4 break-inside-avoid"
             >
               {/* Encabezado de tarjeta */}
-              <div className="flex items-baseline justify-between gap-2">
-                <h3 className="text-base sm:text-lg font-extrabold text-[#111827]">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EEF2F7]">
+                <h3 className="text-base sm:text-lg font-extrabold text-[#0F274A] tracking-tight">
                   {data.tipo === 'recogidas'
                     ? `Ingreso ${bloque.hora_bloque}`
                     : `Zarpe ${bloque.hora_bloque}${bloque.salida_dia_siguiente_bloque ? '*' : ''}`}
                 </h3>
                 {data.tipo === 'recogidas' && bloque.llegadas_resumen && (
-                  <span className="text-xs sm:text-[13px] font-bold text-[#0F766E] tabular-nums">
+                  <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-bold text-[#103778] tabular-nums">
                     Llegada {bloque.llegadas_resumen}
                   </span>
                 )}
                 {data.tipo === 'zarpes' && (
-                  <span className="text-xs sm:text-[13px] font-bold text-[#0F766E]">
-                    Salida desde {data.sede_nombre || 'Aeropuerto'}
+                  <span className="px-2.5 py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-xs font-bold text-[#103778]">
+                    Desde {data.sede_nombre || 'Aeropuerto de Concepción'}
                   </span>
                 )}
               </div>
@@ -156,46 +201,46 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
                 {bloque.moviles.map((movil, mIdx) => (
                   <div key={movil.viaje_id || `${movil.etiqueta_movil}-${mIdx}`} className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-[#0F766E]">
+                      <span className="text-xs font-extrabold text-[#B91C1C] tracking-tight">
                         {movil.etiqueta_movil}
                       </span>
                       {(movil.vehiculo_patente || movil.conductor_nombre) && (
-                        <span className="text-[11px] text-[#64748B] font-medium">
+                        <span className="text-[11px] text-[#64748B] font-semibold">
                           {[movil.conductor_nombre, movil.vehiculo_patente].filter(Boolean).join(' · ')}
                         </span>
                       )}
                     </div>
 
-                    <div className="overflow-x-auto rounded-md border border-[#E5E7EB]">
+                    <div className="overflow-x-auto rounded-lg border border-[#E2E8F0]">
                       <table className="w-full text-left border-collapse text-xs">
                         <thead>
                           {data.tipo === 'recogidas' ? (
-                            <tr className="bg-[#132238] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                            <tr className="bg-[#0F274A] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
                               <th className="py-2 px-2.5 w-9 text-center">N°</th>
                               <th className="py-2 px-2.5">PASAJERO</th>
                               <th className="py-2 px-2.5 w-24 text-center">RECOGIDA</th>
                               <th className="py-2 px-2.5 w-24 text-center">SALIDA</th>
                             </tr>
                           ) : (
-                            <tr className="bg-[#132238] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
+                            <tr className="bg-[#0F274A] text-white text-[10px] sm:text-[11px] font-bold uppercase tracking-wider">
                               <th className="py-2 px-2.5 w-9 text-center">N°</th>
                               <th className="py-2 px-2.5">PASAJERO</th>
-                              <th className="py-2 px-2.5 w-32">SECTOR / COMUNA</th>
+                              <th className="py-2 px-2.5 w-36">SECTOR / COMUNA</th>
                               <th className="py-2 px-2.5 w-20 text-center">ZARPE</th>
                             </tr>
                           )}
                         </thead>
                         <tbody className="divide-y divide-[#E5E7EB]">
                           {data.tipo === 'zarpes' && (
-                            <tr className="bg-[#E6F7F4] text-[#0F766E] font-bold text-[11px]">
-                              <td className="py-1.5 px-2.5" />
-                              <td colSpan={2} className="py-1.5 px-2.5">
+                            <tr className="bg-[#EFF6FF] text-[#103778] font-bold text-[11px]">
+                              <td className="py-2 px-2.5" />
+                              <td colSpan={2} className="py-2 px-2.5">
                                 <span className="inline-flex items-center gap-1.5">
-                                  <Plane className="w-3.5 h-3.5 shrink-0" />
-                                  <span>{data.sede_nombre || 'Aeropuerto'} · Inicio de ruta</span>
+                                  <Plane className="w-3.5 h-3.5 shrink-0 text-[#B91C1C]" />
+                                  <span>{data.sede_nombre || 'Aeropuerto de Concepción'} · Inicio de ruta</span>
                                 </span>
                               </td>
-                              <td className="py-1.5 px-2.5 text-center font-mono">
+                              <td className="py-2 px-2.5 text-center font-extrabold tabular-nums">
                                 {movil.hora_zarpe || bloque.hora_bloque}
                                 {bloque.salida_dia_siguiente_bloque ? '*' : ''}
                               </td>
@@ -207,7 +252,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
                               key={pax.viaje_pasajero_id || `${pax.pasajero_id}-${pIdx}`}
                               className={pIdx % 2 === 1 ? 'bg-[#F8FAFC]' : 'bg-white'}
                             >
-                              <td className="py-2 px-2.5 text-center text-[#64748B] font-medium tabular-nums">
+                              <td className="py-2 px-2.5 text-center text-[#64748B] font-semibold tabular-nums">
                                 {pax.orden}
                               </td>
                               <td className="py-2 px-2.5 text-[#111827] font-medium">
@@ -216,7 +261,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
 
                               {data.tipo === 'recogidas' ? (
                                 <>
-                                  <td className="py-2 px-2.5 text-center font-bold text-[#111827] tabular-nums">
+                                  <td className="py-2 px-2.5 text-center font-bold text-[#0F274A] tabular-nums">
                                     {pax.hora_recogida || '--:--'}
                                   </td>
                                   <td
@@ -225,7 +270,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
                                         ? 'bg-[#FEF3C7] text-[#92400E]'
                                         : pax.hora_salida
                                           ? 'text-[#111827]'
-                                          : 'text-[#374151] text-[11px] font-semibold'
+                                          : 'text-[#475569] text-[11px] font-semibold'
                                     }`}
                                   >
                                     {pax.salida_label}
@@ -236,7 +281,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
                                   <td className="py-2 px-2.5 text-[#334155] font-medium">
                                     {pax.comuna || 'Sin sector'}
                                   </td>
-                                  <td className="py-2 px-2.5 text-center font-bold text-[#111827] tabular-nums">
+                                  <td className="py-2 px-2.5 text-center font-bold text-[#0F274A] tabular-nums">
                                     {movil.hora_zarpe || bloque.hora_bloque}
                                     {pax.salida_dia_siguiente || bloque.salida_dia_siguiente_bloque ? '*' : ''}
                                   </td>
@@ -246,12 +291,12 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
                           ))}
 
                           {data.tipo === 'recogidas' && (
-                            <tr className="bg-[#E6F7F4] text-[#0F766E] font-bold text-[11px]">
+                            <tr className="bg-[#EFF6FF] text-[#103778] font-bold text-[11px]">
                               <td className="py-2 px-2.5" />
                               <td className="py-2 px-2.5">
                                 <span className="inline-flex items-center gap-1.5">
-                                  <Plane className="w-3.5 h-3.5 shrink-0" />
-                                  <span>{data.sede_nombre || 'Aeropuerto'} · Fin de ruta</span>
+                                  <Plane className="w-3.5 h-3.5 shrink-0 text-[#B91C1C]" />
+                                  <span>{data.sede_nombre || 'Aeropuerto de Concepción'} · Fin de ruta</span>
                                 </span>
                               </td>
                               <td className="py-2 px-2.5 text-center font-extrabold tabular-nums">
@@ -298,7 +343,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
           </div>
 
           {data.tipo === 'recogidas' && computed.tiene_salidas_distintas && (
-            <div className="bg-white border border-[#E2E8F0] rounded-lg px-4 py-3 flex items-center gap-2.5 text-xs text-[#334155]">
+            <div className="bg-white border border-[#DCE3EE] rounded-lg px-4 py-3 flex items-center gap-2.5 text-xs text-[#334155]">
               <span className="w-4 h-4 rounded-xs bg-[#FEF3C7] border border-[#D97706] shrink-0 inline-block" />
               <span className="font-medium">Hora de salida distinta a la mayoría del ingreso</span>
             </div>

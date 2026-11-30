@@ -156,6 +156,9 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
   const sortedKeys = [...blocksMap.keys()].sort((a, b) => a.localeCompare(b))
   let hasNextDayExit = false
   let hasDifferentExit = false
+  const totalMoviles = (board.viajes || []).length
+  const totalPasajeros = (board.viajes || []).reduce((acc, m) => acc + (m.pasajeros?.length || 0), 0)
+  const logoUrl = 'https://app.neiratransportes.cl/Neira_Logo.png'
 
   const blockCardsHtml = sortedKeys.map((key) => {
     const [prefix, horaBloque] = key.split('_')
@@ -171,8 +174,10 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
     }
 
     const headerRight = isRecogidas
-      ? (llegadas.length > 0 ? `Llegada ${escapeHtml(llegadas.join(' / '))}` : '')
-      : `Salida desde ${escapeHtml(sedeNombre)}`
+      ? (llegadas.length > 0
+          ? `<span style="display:inline-block;background-color:#EFF6FF;border:1px solid #BFDBFE;color:#103778;font-size:12px;font-weight:700;padding:3px 10px;border-radius:999px;">Llegada ${escapeHtml(llegadas.join(' / '))}</span>`
+          : '')
+      : `<span style="display:inline-block;background-color:#EFF6FF;border:1px solid #BFDBFE;color:#103778;font-size:11px;font-weight:700;padding:3px 10px;border-radius:999px;">Desde ${escapeHtml(sedeNombre)}</span>`
 
     const headerLeft = isRecogidas
       ? `Ingreso ${escapeHtml(horaBloque)}`
@@ -197,49 +202,49 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
           const salidaColor = isDiff ? '#92400E' : '#111827'
           return `
             <tr style="background-color:${bgRow};">
-              <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;color:#64748B;font-size:12px;">${idx + 1}</td>
+              <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;color:#64748B;font-size:12px;font-weight:600;">${idx + 1}</td>
               <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;color:#111827;font-size:12px;font-weight:500;">${escapeHtml(pax.nombre)}</td>
-              <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;color:#111827;font-size:12px;font-weight:700;white-space:nowrap;">${escapeHtml(formatTimeShort(pax.hora_recogida) || '--:--')}</td>
+              <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;color:#0F274A;font-size:12px;font-weight:700;white-space:nowrap;">${escapeHtml(formatTimeShort(pax.hora_recogida) || '--:--')}</td>
               <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;background-color:${salidaBg};color:${salidaColor};font-size:12px;font-weight:700;white-space:nowrap;">${escapeHtml(salidaLabel)}</td>
             </tr>`
         } else {
           const zarpeTime = `${formatTimeShort(movil.hora_zarpe) || horaBloque}${isNext ? '*' : ''}`
           return `
             <tr style="background-color:${bgRow};">
-              <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;color:#64748B;font-size:12px;">${idx + 1}</td>
+              <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;color:#64748B;font-size:12px;font-weight:600;">${idx + 1}</td>
               <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;color:#111827;font-size:12px;font-weight:500;">${escapeHtml(pax.nombre)}</td>
               <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;color:#334155;font-size:12px;">${escapeHtml(pax.comuna || 'Sin sector')}</td>
-              <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;color:#111827;font-size:12px;font-weight:700;white-space:nowrap;">${escapeHtml(zarpeTime)}</td>
+              <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;color:#0F274A;font-size:12px;font-weight:700;white-space:nowrap;">${escapeHtml(zarpeTime)}</td>
             </tr>`
         }
       }).join('')
 
       const tableHead = isRecogidas
-        ? `<tr style="background-color:#132238;color:#FFFFFF;font-size:10px;text-transform:uppercase;letter-spacing:0.04em;">
+        ? `<tr style="background-color:#0F274A;color:#FFFFFF;font-size:10px;text-transform:uppercase;letter-spacing:0.04em;">
             <th style="padding:7px 8px;text-align:center;width:36px;">N°</th>
             <th style="padding:7px 8px;text-align:left;">PASAJERO</th>
             <th style="padding:7px 8px;text-align:center;width:82px;">RECOGIDA</th>
             <th style="padding:7px 8px;text-align:center;width:88px;">SALIDA</th>
           </tr>`
-        : `<tr style="background-color:#132238;color:#FFFFFF;font-size:10px;text-transform:uppercase;letter-spacing:0.04em;">
+        : `<tr style="background-color:#0F274A;color:#FFFFFF;font-size:10px;text-transform:uppercase;letter-spacing:0.04em;">
             <th style="padding:7px 8px;text-align:center;width:36px;">N°</th>
             <th style="padding:7px 8px;text-align:left;">PASAJERO</th>
-            <th style="padding:7px 8px;text-align:left;width:130px;">SECTOR / COMUNA</th>
+            <th style="padding:7px 8px;text-align:left;width:135px;">SECTOR / COMUNA</th>
             <th style="padding:7px 8px;text-align:center;width:72px;">ZARPE</th>
           </tr>`
 
       const airportStartRow = !isRecogidas
-        ? `<tr style="background-color:#E6F7F4;color:#0F766E;font-size:11px;font-weight:700;">
-            <td style="padding:6px 8px;border-bottom:1px solid #E5E7EB;"></td>
-            <td colspan="2" style="padding:6px 8px;border-bottom:1px solid #E5E7EB;">&#9992; ${escapeHtml(sedeNombre)} · Inicio de ruta</td>
-            <td style="padding:6px 8px;border-bottom:1px solid #E5E7EB;text-align:center;white-space:nowrap;">${escapeHtml(formatTimeShort(movil.hora_zarpe) || horaBloque)}${isNextDayBlock ? '*' : ''}</td>
+        ? `<tr style="background-color:#EFF6FF;color:#103778;font-size:11px;font-weight:700;">
+            <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;"></td>
+            <td colspan="2" style="padding:7px 8px;border-bottom:1px solid #E5E7EB;"><span style="color:#B91C1C;">&#9992;</span> ${escapeHtml(sedeNombre)} · Inicio de ruta</td>
+            <td style="padding:7px 8px;border-bottom:1px solid #E5E7EB;text-align:center;font-weight:800;white-space:nowrap;">${escapeHtml(formatTimeShort(movil.hora_zarpe) || horaBloque)}${isNextDayBlock ? '*' : ''}</td>
           </tr>`
         : ''
 
       const airportEndRow = isRecogidas
-        ? `<tr style="background-color:#E6F7F4;color:#0F766E;font-size:11px;font-weight:700;">
+        ? `<tr style="background-color:#EFF6FF;color:#103778;font-size:11px;font-weight:700;">
             <td style="padding:7px 8px;"></td>
-            <td style="padding:7px 8px;">&#9992; ${escapeHtml(sedeNombre)} · Fin de ruta</td>
+            <td style="padding:7px 8px;"><span style="color:#B91C1C;">&#9992;</span> ${escapeHtml(sedeNombre)} · Fin de ruta</td>
             <td style="padding:7px 8px;text-align:center;font-weight:800;white-space:nowrap;">${escapeHtml(formatTimeShort(movil.hora_llegada_estimada) || '--:--')}</td>
             <td style="padding:7px 8px;"></td>
           </tr>`
@@ -249,11 +254,11 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
         <div style="margin-bottom:14px;">
           <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:5px;">
             <tr>
-              <td style="font-size:12px;font-weight:700;color:#0F766E;">${escapeHtml(movil.etiqueta_movil)}</td>
-              <td style="font-size:11px;color:#64748B;text-align:right;">${escapeHtml(driverBadge)}</td>
+              <td style="font-size:12px;font-weight:800;color:#B91C1C;">${escapeHtml(movil.etiqueta_movil)}</td>
+              <td style="font-size:11px;color:#64748B;font-weight:600;text-align:right;">${escapeHtml(driverBadge)}</td>
             </tr>
           </table>
-          <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;border:1px solid #E5E7EB;border-radius:6px;overflow:hidden;">
+          <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;border:1px solid #E2E8F0;border-radius:6px;overflow:hidden;">
             <thead>${tableHead}</thead>
             <tbody>
               ${airportStartRow}
@@ -265,18 +270,18 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
     }).join('')
 
     return `
-      <div style="background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:16px 18px;margin-bottom:16px;">
-        <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:12px;">
+      <div style="background-color:#FFFFFF;border:1px solid #DCE3EE;border-top:3px solid #103778;border-radius:10px;padding:16px 18px;margin-bottom:16px;">
+        <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid #EEF2F7;">
           <tr>
-            <td style="font-size:16px;font-weight:800;color:#111827;">${headerLeft}</td>
-            <td style="font-size:13px;font-weight:700;color:#0F766E;text-align:right;">${headerRight}</td>
+            <td style="font-size:16px;font-weight:800;color:#0F274A;">${headerLeft}</td>
+            <td style="text-align:right;">${headerRight}</td>
           </tr>
         </table>
         ${movilesHtml}
       </div>`
   })
 
-  // Disposición en 2 columnas compatible con clientes de correo (apilado en pantalla angosta)
+  // Disposición en 2 columnas compatible con clientes de correo
   let gridRowsHtml = ''
   for (let i = 0; i < blockCardsHtml.length; i += 2) {
     const left = blockCardsHtml[i]
@@ -302,12 +307,14 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
 
   const legendCell = isRecogidas && hasDifferentExit
     ? `<td valign="middle" width="34%" style="padding-left:10px;">
-        <div style="background-color:#FFFFFF;border:1px solid #E2E8F0;border-radius:8px;padding:12px 14px;font-size:12px;color:#334155;">
+        <div style="background-color:#FFFFFF;border:1px solid #DCE3EE;border-radius:8px;padding:12px 14px;font-size:12px;color:#334155;">
           <span style="display:inline-block;width:14px;height:14px;background-color:#FEF3C7;border:1px solid #D97706;vertical-align:middle;margin-right:8px;border-radius:2px;"></span>
           <span style="vertical-align:middle;">Hora de salida distinta a la mayoría del ingreso</span>
         </div>
       </td>`
     : ''
+
+  const badgeTipo = isRecogidas ? 'PROGRAMACIÓN DIARIA · RECOGIDAS' : 'PROGRAMACIÓN DIARIA · ZARPES'
 
   const html = `<!doctype html>
 <html lang="es">
@@ -316,20 +323,36 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>${escapeHtml(defaultSubject)}</title>
   </head>
-  <body style="margin:0;padding:16px;background-color:#F4F6F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
+  <body style="margin:0;padding:16px;background-color:#F4F6FA;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A;">
     <table width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:980px;margin:0 auto;">
       <tr>
         <td>
-          <!-- Cabecera -->
-          <table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-bottom:3px solid #0D9488;padding-bottom:10px;margin-bottom:18px;">
+          <!-- Cabecera Ejecutiva Neira Transportes -->
+          <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FFFFFF;border:1px solid #DCE3EE;border-radius:10px;overflow:hidden;margin-bottom:18px;">
             <tr>
-              <td valign="bottom">
-                <div style="font-size:20px;font-weight:800;color:#111827;letter-spacing:-0.01em;text-transform:uppercase;">${escapeHtml(titulo)}</div>
-                <div style="font-size:13px;color:#4B5563;margin-top:4px;">${escapeHtml(subtitulo)}</div>
-              </td>
-              <td valign="bottom" style="text-align:right;white-space:nowrap;">
-                <div style="font-size:14px;font-weight:800;color:#111827;">Neira Transportes</div>
-                <div style="font-size:11px;font-weight:700;color:#0F766E;">Cliente: ${escapeHtml(board.cliente_nombre)}</div>
+              <td width="40%" style="height:5px;background-color:#B91C1C;font-size:0;line-height:0;">&nbsp;</td>
+              <td width="60%" style="height:5px;background-color:#103778;font-size:0;line-height:0;">&nbsp;</td>
+            </tr>
+            <tr>
+              <td colspan="2" style="padding:16px 20px;">
+                <table width="100%" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td valign="middle" width="110" style="padding-right:14px;">
+                      <img src="${logoUrl}" alt="Neira Transportes" width="96" style="display:block;max-height:60px;width:auto;border:0;" />
+                    </td>
+                    <td valign="middle">
+                      <div style="display:inline-block;background-color:#FEF2F2;border:1px solid #FECACA;color:#B91C1C;font-size:10px;font-weight:800;letter-spacing:0.05em;padding:2px 8px;border-radius:999px;margin-bottom:5px;">${badgeTipo}</div>
+                      <div style="font-size:18px;font-weight:800;color:#0F274A;letter-spacing:-0.01em;text-transform:uppercase;line-height:1.2;">${escapeHtml(titulo)}</div>
+                      <div style="font-size:13px;color:#475569;margin-top:4px;font-weight:500;">${escapeHtml(subtitulo)}</div>
+                    </td>
+                    <td valign="middle" style="text-align:right;white-space:nowrap;padding-left:14px;">
+                      <div style="background-color:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;padding:8px 12px;display:inline-block;text-align:right;">
+                        <div style="font-size:12px;font-weight:800;color:#0F274A;">${escapeHtml(board.cliente_nombre)}</div>
+                        <div style="font-size:11px;color:#64748B;margin-top:2px;font-weight:600;">${sortedKeys.length} ${isRecogidas ? 'ingreso(s)' : 'zarpe(s)'} · ${totalMoviles} móvil(es) · ${totalPasajeros} pax</div>
+                      </div>
+                    </td>
+                  </tr>
+                </table>
               </td>
             </tr>
           </table>
@@ -353,8 +376,9 @@ function renderScheduleEmailHtml(board: DailyBoardPayload, extraNote?: string): 
             </tr>
           </table>
 
-          <div style="text-align:center;font-size:11px;color:#94A3B8;margin-top:16px;">
-            Enviado automáticamente por Neira Transportes · Plataforma Operacional
+          <div style="text-align:center;font-size:11px;color:#64748B;margin-top:16px;">
+            <strong style="color:#0F274A;">Neira Transportes</strong> · Transporte Corporativo de Personal ·
+            <a href="https://app.neiratransportes.cl" style="color:#B91C1C;text-decoration:none;font-weight:700;">Ver en Portal Clientes</a>
           </div>
         </td>
       </tr>
