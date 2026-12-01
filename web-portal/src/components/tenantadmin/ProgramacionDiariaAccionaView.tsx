@@ -105,6 +105,7 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
 
   const [showImporterModal, setShowImporterModal] = useState<boolean>(false);
   const [showNominaDrawer, setShowNominaDrawer] = useState<boolean>(false);
+  const [showConfirmRegenerateModal, setShowConfirmRegenerateModal] = useState<boolean>(false);
   const [nominaSearch, setNominaSearch] = useState<string>('');
   const [turnosSearch, setTurnosSearch] = useState<string>('');
   const [savingPaxId, setSavingPaxId] = useState<string | null>(null);
@@ -353,17 +354,7 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
     publicadoCliente
   ]);
 
-  const handleGenerateProposal = () => {
-    if (turnosDia.length === 0) {
-      toast.warning('No hay turnos importados para esta fecha. Sube primero el rol Excel de Acciona.', 'Sin turnos');
-      return;
-    }
-    if (blocks.length > 0) {
-      const ok = window.confirm(
-        'Ya existen bloques en el editor para esta fecha. ¿Deseas reemplazar el borrador actual con una propuesta automática desde el rol?'
-      );
-      if (!ok) return;
-    }
+  const executeGenerateProposal = () => {
     const suggested = buildSuggestedDailyBlocks(turnosDia, tipo, maxPaxMovil);
     setBlocks(
       suggested.map((b, idx) => ({
@@ -372,7 +363,20 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
         moviles: b.moviles
       }))
     );
+    setShowConfirmRegenerateModal(false);
     toast.success(`Propuesta generada con ${suggested.length} bloque(s) horario(s).`, 'Propuesta Lista');
+  };
+
+  const handleGenerateProposal = () => {
+    if (turnosDia.length === 0) {
+      toast.warning('No hay turnos importados para esta fecha. Sube primero el rol Excel de Acciona.', 'Sin turnos');
+      return;
+    }
+    if (blocks.length > 0) {
+      setShowConfirmRegenerateModal(true);
+      return;
+    }
+    executeGenerateProposal();
   };
 
   const handleAddBlock = () => {
@@ -2118,6 +2122,61 @@ export const ProgramacionDiariaAccionaView: React.FC = () => {
                     <span>Enviar Correo Ahora</span>
                   </>
                 )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Corporativo de Confirmación: Reemplazar Borrador */}
+      {showConfirmRegenerateModal && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-[#161D27] border border-slate-200 dark:border-[#212A38] rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="h-1.5 w-full flex">
+              <div className="w-2/5 bg-[#B91C1C]" />
+              <div className="w-3/5 bg-[#103778]" />
+            </div>
+            <div className="px-5 py-4 bg-[#0F274A] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Sparkles className="w-4 h-4 text-teal-300 shrink-0" />
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block">
+                    Neira Transportes · Programación Diaria
+                  </span>
+                  <h3 className="text-sm font-extrabold">Reemplazar borrador actual</h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowConfirmRegenerateModal(false)}
+                className="text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              <p>
+                Ya existen bloques cargados en el editor para el{' '}
+                <strong className="text-slate-900 dark:text-white">{fecha.split('-').reverse().join('/')}</strong>.
+              </p>
+              <p>
+                ¿Deseas generar una nueva propuesta automática desde el rol de turnos? Los cambios en pantalla que no hayas guardado serán reemplazados.
+              </p>
+            </div>
+            <div className="px-5 py-3.5 border-t border-slate-200 dark:border-[#212A38] bg-slate-50 dark:bg-[#0D1117] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowConfirmRegenerateModal(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 dark:border-[#303B4E] text-slate-700 dark:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-[#212A38] cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={executeGenerateProposal}
+                className="px-4 py-2 rounded-lg bg-[#0F274A] hover:bg-[#103778] text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-teal-300" />
+                <span>Sí, generar propuesta</span>
               </button>
             </div>
           </div>

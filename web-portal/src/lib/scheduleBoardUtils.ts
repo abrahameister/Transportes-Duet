@@ -517,13 +517,8 @@ export function buildSuggestedDailyBlocks(
       (a, b) => a.priority - b.priority
     );
 
-    const moviles: BoardMovil[] = [];
-    let movilCounter = 0;
-
-    for (const corridor of orderedCorridors) {
-      // En recogidas: más lejano al aeropuerto primero (ascendente).
-      // En zarpes: más cercano al aeropuerto primero (descendente).
-      const sortedItems = [...corridor.items].sort((a, b) => {
+    const sortGeoItems = (items: Array<{ shift: DailyShiftInput; stopOrder: number }>) =>
+      [...items].sort((a, b) => {
         const diff =
           tipo === 'recogidas' ? a.stopOrder - b.stopOrder : b.stopOrder - a.stopOrder;
         if (diff !== 0) return diff;
@@ -532,40 +527,112 @@ export function buildSuggestedDailyBlocks(
         return a.shift.nombre.localeCompare(b.shift.nombre);
       });
 
-      const numMoviles = Math.ceil(sortedItems.length / capacity);
+    // Grupos de móviles antes de numerar: { labels: Set<string>, items }
+    const plannedGroups: Array<{
+      labels: Set<string>;
+      items: Array<{ shift: DailyShiftInput; stopOrder: number }>;
+    }> = [];
 
-      for (let mIdx = 0; mIdx < numMoviles; mIdx++) {
-        movilCounter += 1;
-        const slice = sortedItems
-          .slice(mIdx * capacity, (mIdx + 1) * capacity)
-          .map(x => x.shift);
+    // Regla A: Si TODOS los pasajeros del bloque caben en 1 solo móvil (<= capacity), consolidar en 1 móvil
+    if (rawItems.length <= capacity) {
+      const allItems = orderedCorridors.flatMap(c => c.items);
+      const allLabels = new Set(orderedCorridors.map(c => c.label));
+      plannedGroups.push({ labels: allLabels, items: sortGeoItems(allItems) });
+    } else {
+      // Regla B: Dividir cada corredor de forma EQUITATIVA (ej. 8 pax con cap 7 => 4 y 4, no 7 y 1)
+      for (const corridor of orderedCorridors) {
+        const sortedItems = sortGeoItems(corridor.items);
+        const numMoviles = Math.ceil(sortedItems.length / capacity);
+        const baseSize = Math.floor(sortedItems.length / numMoviles);
+        const remainder = sortedItems.length % numMoviles;
 
-        const suggested =
-          tipo === 'recogidas'
-            ? suggestPickupTimesForMovil(horaBloque, slice.length)
-            : { hora_llegada_estimada: null, horas_recogida: slice.map(() => null) };
+        let offset = 0;
+        for (let mIdx = 0; mIdx < numMoviles; mIdx++) {
+          const size = baseSize + (mIdx < remainder ? 1 : 0);
+          const slice = sortedItems.slice(offset, offset + size);
+          offset += size;
+          plannedGroups.push({
+            labels: new Set([corridor.label]),
+            items: slice
+          });
+        }
+      }
 
-        moviles.push({
-          etiqueta_movil: `Móvil ${String(movilCounter).padStart(2, '0')} · ${corridor.label}`,
-          orden_movil: movilCounter,
-          hora_ingreso: tipo === 'recogidas' ? horaBloque : null,
-          hora_llegada_estimada: tipo === 'recogidas' ? suggested.hora_llegada_estimada : null,
-          hora_zarpe: tipo === 'zarpes' ? horaBloque : null,
-          pasajeros: slice.map((s, pIdx) => ({
-            pasajero_id: s.pasajero_id,
-            turno_id: s.turno_id,
-            orden: pIdx + 1,
-            nombre: s.nombre,
-            area: s.area ?? null,
-            comuna: s.comuna ?? null,
-            direccion: s.direccion ?? null,
-            hora_recogida: tipo === 'recogidas' ? suggested.horas_recogida[pIdx] : null,
-            hora_salida: formatTimeShort(s.hora_salida),
-            salida_dia_siguiente: s.salida_dia_siguiente
-          }))
-        });
+      // Regla C: Consolidar grupos muy pequeños (1–2 pax) si caben en otro móvil del mismo bloque
+      let merged = true;
+      while (merged && plannedGroups.length > 1) {
+        merged = false;
+        // Buscar el grupo más pequeño con <= 2 pasajeros
+        let smallIdx = -1;
+        let smallSize = Infinity;
+        for (let i = 0; i < plannedGroups.length; i++) {
+          const len = plannedGroups[i].items.length;
+          if (len <= 2 && len < smallSize) {
+            smallSize = len;
+            smallIdx = i;
+          }
+        }
+        if (smallIdx === -1) break;
+
+        // Buscar el móvil con menor carga donde quepa sin exceder capacity
+        let targetIdx = -1;
+        let targetSize = Infinity;
+        for (let j = 0; j < plannedGroups.length; j++) {
+          if (j === smallIdx) continue;
+          const len = plannedGroups[j].items.length;
+          if (len + smallSize <= capacity && len < targetSize) {
+            targetSize = len;
+            targetIdx = j;
+          }
+        }
+
+        if (targetIdx !== -1) {
+          const smallGroup = plannedGroups[smallIdx];
+          const targetGroup = plannedGroups[targetIdx];
+          smallGroup.labels.forEach(l => targetGroup.labels.add(l));
+          targetGroup.items = sortGeoItems([...targetGroup.items, ...smallGroup.items]);
+          plannedGroups.splice(smallIdx, 1);
+          merged = true;
+        }
       }
     }
+
+    const moviles: BoardMovil[] = plannedGroups.map((group, idx) => {
+      const movilNumber = idx + 1;
+      const slice = group.items.map(x => x.shift);
+      const labelList = [...group.labels].filter(l => l !== 'SIN SECTOR');
+      const sectorTag =
+        labelList.length === 0
+          ? 'SIN SECTOR'
+          : labelList.length === 1
+            ? labelList[0]
+            : 'MIXTO';
+
+      const suggested =
+        tipo === 'recogidas'
+          ? suggestPickupTimesForMovil(horaBloque, slice.length)
+          : { hora_llegada_estimada: null, horas_recogida: slice.map(() => null) };
+
+      return {
+        etiqueta_movil: `Móvil ${String(movilNumber).padStart(2, '0')} · ${sectorTag}`,
+        orden_movil: movilNumber,
+        hora_ingreso: tipo === 'recogidas' ? horaBloque : null,
+        hora_llegada_estimada: tipo === 'recogidas' ? suggested.hora_llegada_estimada : null,
+        hora_zarpe: tipo === 'zarpes' ? horaBloque : null,
+        pasajeros: slice.map((s, pIdx) => ({
+          pasajero_id: s.pasajero_id,
+          turno_id: s.turno_id,
+          orden: pIdx + 1,
+          nombre: s.nombre,
+          area: s.area ?? null,
+          comuna: s.comuna ?? null,
+          direccion: s.direccion ?? null,
+          hora_recogida: tipo === 'recogidas' ? suggested.horas_recogida[pIdx] : null,
+          hora_salida: formatTimeShort(s.hora_salida),
+          salida_dia_siguiente: s.salida_dia_siguiente
+        }))
+      };
+    });
 
     return {
       hora_bloque: horaBloque,

@@ -152,8 +152,8 @@ describe('scheduleBoardUtils', () => {
     expect(blocks[0].moviles[1].etiqueta_movil).toBe('Móvil 02 · THNO - HLPN');
   });
 
-  it('agrupa por corredor SAN PEDRO - CCP vs THNO - HLPN, ordena paradas hacia aeropuerto y respeta usa_movilizacion diario', () => {
-    const shifts: DailyShiftInput[] = [
+  it('consolida en 1 móvil MIXTO si el total cabe en capacidad y separa equitativamente por corredor cuando supera capacidad', () => {
+    const smallShifts: DailyShiftInput[] = [
       { turno_id: 't1', pasajero_id: 'p1', nombre: 'Ignacio Paredes', comuna: 'Concepción', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true },
       { turno_id: 't2', pasajero_id: 'p2', nombre: 'Genesis Retamal', comuna: 'San Pedro de la Paz', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true },
       { turno_id: 't3', pasajero_id: 'p3', nombre: 'Leticia Gomez', comuna: 'Hualpén', hora_entrada: '04:00', hora_salida: '14:00', salida_dia_siguiente: false, usa_movilizacion: true },
@@ -162,18 +162,34 @@ describe('scheduleBoardUtils', () => {
       { turno_id: 't6', pasajero_id: 'p6', nombre: 'Pedro Chiguayante', comuna: 'Chiguayante', hora_entrada: '04:00', hora_salida: '13:00', salida_dia_siguiente: false, usa_movilizacion: true }
     ];
 
-    const blocks = buildSuggestedDailyBlocks(shifts, 'recogidas', 7);
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0].moviles).toHaveLength(2);
+    // Con cap 7: 4 pax activos caben en 1 solo móvil MIXTO (Karla y Chiguayante excluidos)
+    const consolidated = buildSuggestedDailyBlocks(smallShifts, 'recogidas', 7);
+    expect(consolidated).toHaveLength(1);
+    expect(consolidated[0].moviles).toHaveLength(1);
+    expect(consolidated[0].moviles[0].etiqueta_movil).toBe('Móvil 01 · MIXTO');
+    expect(consolidated[0].moviles[0].pasajeros).toHaveLength(4);
 
-    // Móvil 1: SAN PEDRO - CCP (San Pedro primero, luego Concepción; Karla excluida solo por hoy)
-    const m1 = blocks[0].moviles[0];
-    expect(m1.etiqueta_movil).toBe('Móvil 01 · SAN PEDRO - CCP');
-    expect(m1.pasajeros.map(p => p.nombre)).toEqual(['Genesis Retamal', 'Ignacio Paredes']);
+    // Con cap 3: supera capacidad -> separa por corredor SAN PEDRO - CCP (2) y THNO - HLPN (2)
+    const split = buildSuggestedDailyBlocks(smallShifts, 'recogidas', 3);
+    expect(split[0].moviles).toHaveLength(2);
+    expect(split[0].moviles[0].etiqueta_movil).toBe('Móvil 01 · SAN PEDRO - CCP');
+    expect(split[0].moviles[0].pasajeros.map(p => p.nombre)).toEqual(['Genesis Retamal', 'Ignacio Paredes']);
+    expect(split[0].moviles[1].etiqueta_movil).toBe('Móvil 02 · THNO - HLPN');
+    expect(split[0].moviles[1].pasajeros.map(p => p.nombre)).toEqual(['Sebastian Sanhueza', 'Leticia Gomez']);
 
-    // Móvil 2: THNO - HLPN (Talcahuano primero, luego Hualpén)
-    const m2 = blocks[0].moviles[1];
-    expect(m2.etiqueta_movil).toBe('Móvil 02 · THNO - HLPN');
-    expect(m2.pasajeros.map(p => p.nombre)).toEqual(['Sebastian Sanhueza', 'Leticia Gomez']);
+    // Distribución equitativa: 8 pasajeros de Concepción con cap 7 => 4 y 4 (no 7 y 1)
+    const eightCcp: DailyShiftInput[] = Array.from({ length: 8 }, (_, i) => ({
+      turno_id: `e${i}`,
+      pasajero_id: `pe${i}`,
+      nombre: `Pasajero ${i + 1}`,
+      comuna: 'Concepción',
+      hora_entrada: '05:30',
+      hora_salida: '14:30',
+      salida_dia_siguiente: false
+    }));
+    const balanced = buildSuggestedDailyBlocks(eightCcp, 'recogidas', 7);
+    expect(balanced[0].moviles).toHaveLength(2);
+    expect(balanced[0].moviles[0].pasajeros).toHaveLength(4);
+    expect(balanced[0].moviles[1].pasajeros).toHaveLength(4);
   });
 });
