@@ -175,7 +175,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
           {computed.bloques.map(bloque => (
             <div
               key={`${bloque.hora_bloque}_${bloque.salida_dia_siguiente_bloque ? 'next' : 'same'}`}
-              className="bg-white rounded-xl border border-[#DCE3EE] border-t-[3px] border-t-[#103778] shadow-xs p-4 sm:p-5 space-y-4 break-inside-avoid"
+              className="bg-white rounded-xl border border-[#DCE3EE] border-t-[3px] border-t-[#103778] shadow-xs p-4 sm:p-5 space-y-4"
             >
               {/* Encabezado de tarjeta */}
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#EEF2F7]">
@@ -199,7 +199,7 @@ export const DailyScheduleBoard: React.FC<DailyScheduleBoardProps> = ({
               {/* Sub-tablas por Móvil */}
               <div className="space-y-4">
                 {bloque.moviles.map((movil, mIdx) => (
-                  <div key={movil.viaje_id || `${movil.etiqueta_movil}-${mIdx}`} className="space-y-1.5">
+                  <div key={movil.viaje_id || `${movil.etiqueta_movil}-${mIdx}`} className="space-y-1.5 break-inside-avoid">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-extrabold text-[#B91C1C] tracking-tight">
                         {movil.etiqueta_movil}

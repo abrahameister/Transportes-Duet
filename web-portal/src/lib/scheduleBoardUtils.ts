@@ -377,41 +377,60 @@ export function classifyConcepcionCorridor(
     };
   }
 
-  // 1. Corredor THNO - HLPN (Península Talcahuano / Hualpén)
-  if (
-    /\b(talcahuano|thno|san vicente|tumbes|higueras|medio camino|salinas|denavi|brisas del sol|los cerros)\b/.test(
-      com || full
-    )
-  ) {
+  // 1. Corredor THNO - HLPN (progresión geográfica: extremo Talcahuano -> Centro/Higueras -> Hualpén -> Brisas del Sol -> Aeropuerto)
+  if (/\b(tumbes|los cerros|centinela|san vicente|gaete)\b/.test(full)) {
+    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 12 };
+  }
+  if (/\b(brisas del sol|el trebol|autopista)\b/.test(full)) {
+    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 44 };
+  }
+  if (/\b(salinas|denavi|las higueras|higueras|medio camino)\b/.test(full)) {
     return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 20 };
   }
-  if (/\b(hualpen|hlpn|penuelas|lan c)\b/.test(com || full)) {
-    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 35 };
+  if (/\b(diego portales|perales|las canchas|villa san martin)\b/.test(full)) {
+    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 26 };
+  }
+  if (/\b(talcahuano|thno)\b/.test(com || full)) {
+    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 22 };
+  }
+  if (/\b(penuelas|lan c|4 esquinas|cuatro esquinas)\b/.test(full)) {
+    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 36 };
+  }
+  if (/\b(hualpen|hlpn)\b/.test(com || full)) {
+    return { key: 'THNO_HLPN', label: 'THNO - HLPN', corridorPriority: 2, stopOrder: 34 };
   }
 
-  // 2. Corredor SAN PEDRO - CCP (San Pedro de la Paz -> Concepción)
+  // 2. Corredor SAN PEDRO - CCP (progresión geográfica: Lota/Coronel -> San Pedro Sur -> San Pedro Centro -> Concepción Sur/Centro -> Barrio Norte/Lagos de Chile -> Lomas -> Aeropuerto)
   if (/\blota\b/.test(com || full)) {
     return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 10 };
   }
   if (/\bcoronel\b/.test(com || full)) {
-    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 15 };
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 14 };
+  }
+  if (/\b(lomas coloradas|boca sur|michaihue)\b/.test(full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 18 };
   }
   if (
-    /\b(san pedro|lomas coloradas|boca sur|michaihue|candelaria|andalue|huertos familiares|villa spring|san pedro de la paz)\b/.test(
+    /\b(san pedro|candelaria|andalue|huertos familiares|villa spring|brisas de san pedro|san pedro de la paz)\b/.test(
       com || full
     )
   ) {
-    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 20 };
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 22 };
   }
   if (/\bhualqui\b/.test(com || full)) {
     return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 25 };
   }
-  if (
-    /\b(concepcion|ccp|nonguen|collao|palomares|barrio norte|lorenzo arenas|lomas de san|pedro de valdivia|aguitas)\b/.test(
-      com || full
-    )
-  ) {
+  if (/\b(lomas de san andres|lomas de san sebastian|lomas de san)\b/.test(full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 46 };
+  }
+  if (/\b(barrio norte|lorenzo arenas|lagos de chile|tucapel bajo|valle escondido)\b/.test(full)) {
     return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 40 };
+  }
+  if (/\b(pedro de valdivia|lonco|aguitas)\b/.test(full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 28 };
+  }
+  if (/\b(nonguen|collao|palomares|concepcion|ccp)\b/.test(com || full)) {
+    return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 34 };
   }
   if (/\btome\b/.test(com || full)) {
     return { key: 'SAN_PEDRO_CCP', label: 'SAN PEDRO - CCP', corridorPriority: 1, stopOrder: 42 };

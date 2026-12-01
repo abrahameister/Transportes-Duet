@@ -206,6 +206,8 @@ function isSummaryOrNoiseRow(apellidos: string, nombres: string): boolean {
   if (combined.includes('TURNO FALTANTE')) return true;
   if (combined.includes('SERVICIO AL PASAJERO')) return true;
   if (combined.includes('OPERACIONES')) return true;
+  if (combined.includes('HORAS DE RECOGIDA')) return true;
+  if (combined.includes('ZARPE')) return true;
   if (/^(AM|PM|NN_|INTER)\b/.test(combined)) return true;
   return false;
 }
